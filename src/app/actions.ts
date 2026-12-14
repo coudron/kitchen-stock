@@ -1,0 +1,343 @@
+"use server";
+
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { refresh } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { db } from "@/db";
+import { categories, itemAltStores, items, sections, storeCategories, stores } from "@/db/schema";
+import { deletePhoto, isOwnPhotoUrl } from "@/lib/photos";
+
+export type ActionResult<T = undefined> =
+  | ({ ok: true } & (T extends undefined ? { data?: undefined } : { data: T }))
+  | { ok: false; error: string };
+
+const id = z.number().int().positive();
+const name = z.string().trim().min(1, "Enter a name.").max(80, "That name is too long.");
+
+function fail(error: unknown, fallback = "Something went wrong. Please try again."): { ok: false; error: string } {
+  if (error instanceof z.ZodError) {
+    return { ok: false, error: error.issues[0]?.message ?? fallback };
+  }
+  console.error(error);
+  return { ok: false, error: fallback };
+}
+
+/* ----------------------------- Inventory ------------------------------- */
+
+export async function setOnHand(itemId: number, quantity: number): Promise<ActionResult> {
+  try {
+    const qty = z.number().int().min(0).max(999).parse(quantity);
+    await db
+      .update(items)
+      .set({ onHand: qty, checkedAt: new Date() })
+      .where(eq(items.id, id.parse(itemId)));
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Marks everything in a section that has not been counted this round as fully stocked. */
+export async function markRestFullyStocked(sectionId: number): Promise<ActionResult> {
+  try {
+    await db
+      .update(items)
+      .set({ onHand: sql`greatest(${items.parQty}, coalesce(${items.onHand}, 0))`, checkedAt: new Date() })
+      .where(
+        and(
+          eq(items.sectionId, id.parse(sectionId)),
+          or(isNull(items.checkedAt), lt(items.checkedAt, sql`now() - interval '12 hours'`)),
+        ),
+      );
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/* ------------------------------ Shopping ------------------------------- */
+
+export async function setCarted(itemId: number, storeId: number, carted: boolean): Promise<ActionResult> {
+  try {
+    await db
+      .update(items)
+      .set(
+        carted
+          ? { cartedAt: new Date(), cartedStoreId: id.parse(storeId) }
+          : { cartedAt: null, cartedStoreId: null },
+      )
+      .where(eq(items.id, id.parse(itemId)));
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Everything checked off at this store goes back to fully stocked. */
+export async function finishTrip(storeId: number): Promise<ActionResult<{ restocked: number }>> {
+  try {
+    const rows = await db
+      .update(items)
+      .set({
+        onHand: sql`greatest(${items.parQty}, coalesce(${items.onHand}, 0))`,
+        checkedAt: new Date(),
+        cartedAt: null,
+        cartedStoreId: null,
+      })
+      .where(and(eq(items.cartedStoreId, id.parse(storeId)), isNotNull(items.cartedAt)))
+      .returning({ id: items.id });
+    refresh();
+    return { ok: true, data: { restocked: rows.length } };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/* -------------------------------- Items -------------------------------- */
+
+const itemInput = z.object({
+  id: id.optional(),
+  name,
+  brand: z.string().trim().max(80).default(""),
+  size: z.string().trim().max(80).default(""),
+  notes: z.string().trim().max(500).default(""),
+  photoUrl: z
+    .string()
+    .nullable()
+    .refine((url) => url === null || isOwnPhotoUrl(url), "That photo could not be used."),
+  sectionId: id,
+  categoryId: id.nullable(),
+  storeId: id.nullable(),
+  altStoreIds: z.array(id).max(50).default([]),
+  parQty: z.number().int().min(1, "Keep at least 1 in stock.").max(99),
+});
+
+export type ItemInput = z.input<typeof itemInput>;
+
+export async function saveItem(input: ItemInput): Promise<ActionResult<{ id: number }>> {
+  try {
+    const data = itemInput.parse(input);
+    const { id: itemId, altStoreIds, ...values } = data;
+    // An item's usual store is never also one of its alternates.
+    const alternates = [...new Set(altStoreIds)].filter((storeId) => storeId !== values.storeId);
+
+    let previousPhoto: string | null = null;
+    const savedId = await db.transaction(async (tx) => {
+      let rowId: number;
+      if (itemId) {
+        const [existing] = await tx.select({ photoUrl: items.photoUrl }).from(items).where(eq(items.id, itemId));
+        if (!existing) throw new z.ZodError([{ code: "custom", message: "That item no longer exists.", path: [], input }]);
+        previousPhoto = existing.photoUrl;
+        await tx.update(items).set(values).where(eq(items.id, itemId));
+        await tx.delete(itemAltStores).where(eq(itemAltStores.itemId, itemId));
+        rowId = itemId;
+      } else {
+        const [row] = await tx.insert(items).values(values).returning({ id: items.id });
+        rowId = row.id;
+      }
+      if (alternates.length > 0) {
+        await tx.insert(itemAltStores).values(alternates.map((storeId) => ({ itemId: rowId, storeId })));
+      }
+      return rowId;
+    });
+
+    if (previousPhoto && previousPhoto !== values.photoUrl) await deletePhoto(previousPhoto);
+    refresh();
+    return { ok: true, data: { id: savedId } };
+  } catch (error) {
+    return fail(error, "Could not save the item. Please try again.");
+  }
+}
+
+/** Deletes an item, then sends the browser back to the stock list. */
+export async function deleteItem(itemId: number): Promise<ActionResult | void> {
+  try {
+    const [row] = await db
+      .delete(items)
+      .where(eq(items.id, id.parse(itemId)))
+      .returning({ photoUrl: items.photoUrl });
+    await deletePhoto(row?.photoUrl);
+  } catch (error) {
+    return fail(error, "Could not delete the item.");
+  }
+  refresh();
+  redirect("/manage");
+}
+
+/* -------------------- Sections, stores, departments -------------------- */
+
+async function nextSortOrder(table: typeof sections | typeof stores | typeof categories) {
+  const [row] = await db.select({ next: sql<number>`coalesce(max(${table.sortOrder}), -1) + 1` }).from(table);
+  return Number(row.next);
+}
+
+async function reorder(table: typeof sections | typeof stores | typeof categories, orderedIds: number[]) {
+  const ids = z.array(id).max(500).parse(orderedIds);
+  await db.transaction(async (tx) => {
+    for (const [index, rowId] of ids.entries()) {
+      await tx.update(table).set({ sortOrder: index }).where(eq(table.id, rowId));
+    }
+  });
+}
+
+export async function createSection(value: string): Promise<ActionResult> {
+  try {
+    await db.insert(sections).values({ name: name.parse(value), sortOrder: await nextSortOrder(sections) });
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function renameSection(sectionId: number, value: string): Promise<ActionResult> {
+  try {
+    await db.update(sections).set({ name: name.parse(value) }).where(eq(sections.id, id.parse(sectionId)));
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteSection(sectionId: number): Promise<ActionResult> {
+  try {
+    const parsed = id.parse(sectionId);
+    const [{ count }] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(items)
+      .where(eq(items.sectionId, parsed));
+    if (count > 0) {
+      return {
+        ok: false,
+        error: `This section still has ${count} item${count === 1 ? "" : "s"}. Move or delete them first.`,
+      };
+    }
+    await db.delete(sections).where(eq(sections.id, parsed));
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function reorderSections(orderedIds: number[]): Promise<ActionResult> {
+  try {
+    await reorder(sections, orderedIds);
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function createStore(value: string): Promise<ActionResult> {
+  try {
+    await db.insert(stores).values({ name: name.parse(value), sortOrder: await nextSortOrder(stores) });
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function renameStore(storeId: number, value: string): Promise<ActionResult> {
+  try {
+    await db.update(stores).set({ name: name.parse(value) }).where(eq(stores.id, id.parse(storeId)));
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Items that used this store keep existing; they just lose their usual store. */
+export async function deleteStore(storeId: number): Promise<ActionResult> {
+  try {
+    await db.delete(stores).where(eq(stores.id, id.parse(storeId)));
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function reorderStores(orderedIds: number[]): Promise<ActionResult> {
+  try {
+    await reorder(stores, orderedIds);
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function createCategory(value: string): Promise<ActionResult> {
+  try {
+    await db.insert(categories).values({ name: name.parse(value), sortOrder: await nextSortOrder(categories) });
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function renameCategory(categoryId: number, value: string): Promise<ActionResult> {
+  try {
+    await db.update(categories).set({ name: name.parse(value) }).where(eq(categories.id, id.parse(categoryId)));
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Items in this department keep existing; they show under "Other" when shopping. */
+export async function deleteCategory(categoryId: number): Promise<ActionResult> {
+  try {
+    await db.delete(categories).where(eq(categories.id, id.parse(categoryId)));
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function reorderCategories(orderedIds: number[]): Promise<ActionResult> {
+  try {
+    await reorder(categories, orderedIds);
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Saves the order you walk through departments at one store. */
+export async function reorderStoreAisles(storeId: number, orderedCategoryIds: number[]): Promise<ActionResult> {
+  try {
+    const parsedStore = id.parse(storeId);
+    const ids = z.array(id).max(500).parse(orderedCategoryIds);
+    const known = ids.length
+      ? await db.select({ id: categories.id }).from(categories).where(inArray(categories.id, ids))
+      : [];
+    const valid = ids.filter((categoryId) => known.some((c) => c.id === categoryId));
+
+    await db.transaction(async (tx) => {
+      await tx.delete(storeCategories).where(eq(storeCategories.storeId, parsedStore));
+      if (valid.length > 0) {
+        await tx
+          .insert(storeCategories)
+          .values(valid.map((categoryId, index) => ({ storeId: parsedStore, categoryId, sortOrder: index })));
+      }
+    });
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}

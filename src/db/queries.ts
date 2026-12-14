@@ -1,0 +1,334 @@
+import { and, asc, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { connection } from "next/server";
+import { db } from "./index";
+import { categories, itemAltStores, items, sections, storeCategories, stores } from "./schema";
+
+/**
+ * An item counts as "counted" for the current inventory round if someone
+ * confirmed its quantity in the last 12 hours.
+ */
+const countedRecently = sql<boolean>`coalesce(${items.checkedAt} > now() - interval '12 hours', false)`;
+const needsRestock = sql<boolean>`coalesce(${items.onHand} < ${items.parQty}, false)`;
+
+function toId(value: string | number) {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/* ------------------------------- Home ---------------------------------- */
+
+export async function getHomeSummary() {
+  await connection();
+  const [row] = await db
+    .select({
+      total: sql<number>`count(*)::int`,
+      need: sql<number>`count(*) filter (where ${items.onHand} < ${items.parQty})::int`,
+      uncounted: sql<number>`count(*) filter (where ${items.onHand} is null)`.mapWith(Number),
+    })
+    .from(items);
+  return row;
+}
+
+/* ----------------------------- Inventory ------------------------------- */
+
+export async function getSectionsWithProgress() {
+  await connection();
+  return db
+    .select({
+      id: sections.id,
+      name: sections.name,
+      itemCount: sql<number>`count(${items.id})::int`,
+      countedCount: sql<number>`count(${items.id}) filter (where ${countedRecently})::int`,
+      needCount: sql<number>`count(${items.id}) filter (where ${needsRestock})::int`,
+    })
+    .from(sections)
+    .leftJoin(items, eq(items.sectionId, sections.id))
+    .groupBy(sections.id)
+    .orderBy(asc(sections.sortOrder), asc(sections.name));
+}
+
+export type InventoryItem = Awaited<ReturnType<typeof getInventorySection>> extends infer R
+  ? R extends { items: (infer I)[] }
+    ? I
+    : never
+  : never;
+
+export async function getInventorySection(sectionIdParam: string) {
+  await connection();
+  const sectionId = toId(sectionIdParam);
+  if (!sectionId) return null;
+
+  const allSections = await db
+    .select({ id: sections.id, name: sections.name })
+    .from(sections)
+    .orderBy(asc(sections.sortOrder), asc(sections.name));
+  const index = allSections.findIndex((s) => s.id === sectionId);
+  if (index === -1) return null;
+
+  const rows = await db
+    .select({
+      id: items.id,
+      name: items.name,
+      brand: items.brand,
+      size: items.size,
+      notes: items.notes,
+      photoUrl: items.photoUrl,
+      parQty: items.parQty,
+      onHand: items.onHand,
+      checkedAt: items.checkedAt,
+      counted: countedRecently,
+      storeName: stores.name,
+    })
+    .from(items)
+    .leftJoin(stores, eq(stores.id, items.storeId))
+    .where(eq(items.sectionId, sectionId))
+    .orderBy(asc(items.sortOrder), asc(items.name));
+
+  return {
+    section: allSections[index],
+    nextSection: allSections[index + 1] ?? null,
+    items: rows.map((r) => ({ ...r, checkedAt: r.checkedAt?.toISOString() ?? null })),
+  };
+}
+
+/* ------------------------------ Shopping ------------------------------- */
+
+export async function getStoresWithNeeds() {
+  await connection();
+  const storeRows = await db
+    .select({ id: stores.id, name: stores.name })
+    .from(stores)
+    .orderBy(asc(stores.sortOrder), asc(stores.name));
+
+  const usual = await db
+    .select({
+      storeId: items.storeId,
+      need: sql<number>`count(*)::int`,
+      carted: sql<number>`count(*) filter (where ${items.cartedAt} is not null)::int`,
+    })
+    .from(items)
+    .where(and(lt(items.onHand, items.parQty), isNotNull(items.storeId)))
+    .groupBy(items.storeId);
+
+  const alternates = await db
+    .select({ storeId: itemAltStores.storeId, need: sql<number>`count(*)::int` })
+    .from(itemAltStores)
+    .innerJoin(items, eq(items.id, itemAltStores.itemId))
+    .where(lt(items.onHand, items.parQty))
+    .groupBy(itemAltStores.storeId);
+
+  const [{ unassigned }] = await db
+    .select({ unassigned: sql<number>`count(*)::int` })
+    .from(items)
+    .where(and(lt(items.onHand, items.parQty), isNull(items.storeId)));
+
+  return {
+    unassigned,
+    stores: storeRows.map((s) => {
+      const u = usual.find((r) => r.storeId === s.id);
+      return {
+        ...s,
+        needCount: u?.need ?? 0,
+        cartedCount: u?.carted ?? 0,
+        alternateCount: alternates.find((r) => r.storeId === s.id)?.need ?? 0,
+      };
+    }),
+  };
+}
+
+export type ShoppingItem = NonNullable<Awaited<ReturnType<typeof getShoppingList>>>["items"][number];
+
+export async function getShoppingList(storeIdParam: string) {
+  await connection();
+  const storeId = toId(storeIdParam);
+  if (!storeId) return null;
+
+  const [store] = await db.select().from(stores).where(eq(stores.id, storeId));
+  if (!store) return null;
+
+  const usualStore = alias(stores, "usual_store");
+  const cartedStore = alias(stores, "carted_store");
+  const isAltHere = sql<boolean>`exists (
+    select 1 from ${itemAltStores}
+    where ${itemAltStores.itemId} = ${items.id} and ${itemAltStores.storeId} = ${storeId}
+  )`;
+  // Departments this store has not ordered yet fall back to the default order, after the rest.
+  const aisleOrder = sql<number>`coalesce(${storeCategories.sortOrder}, 1000 + ${categories.sortOrder}, 100000)`;
+
+  const rows = await db
+    .select({
+      id: items.id,
+      name: items.name,
+      brand: items.brand,
+      size: items.size,
+      notes: items.notes,
+      photoUrl: items.photoUrl,
+      needQty: sql<number>`${items.parQty} - ${items.onHand}`.mapWith(Number),
+      categoryId: items.categoryId,
+      categoryName: categories.name,
+      aisleOrder: aisleOrder.mapWith(Number),
+      usualStoreId: items.storeId,
+      usualStoreName: usualStore.name,
+      carted: sql<boolean>`${items.cartedAt} is not null`,
+      cartedStoreId: items.cartedStoreId,
+      cartedStoreName: cartedStore.name,
+    })
+    .from(items)
+    .leftJoin(categories, eq(categories.id, items.categoryId))
+    .leftJoin(
+      storeCategories,
+      and(eq(storeCategories.categoryId, items.categoryId), eq(storeCategories.storeId, storeId)),
+    )
+    .leftJoin(usualStore, eq(usualStore.id, items.storeId))
+    .leftJoin(cartedStore, eq(cartedStore.id, items.cartedStoreId))
+    .where(
+      and(
+        lt(items.onHand, items.parQty),
+        // Usual store is here, no usual store at all, or this store is a listed alternate.
+        or(eq(items.storeId, storeId), isNull(items.storeId), isAltHere),
+      ),
+    )
+    .orderBy(aisleOrder, asc(categories.name), asc(items.name));
+
+  return {
+    store: { id: store.id, name: store.name },
+    items: rows.map((r) => ({
+      ...r,
+      /** True when this store is only an alternate for the item. */
+      alternate: r.usualStoreId !== null && r.usualStoreId !== storeId,
+    })),
+  };
+}
+
+/* ------------------------------- Manage -------------------------------- */
+
+export async function getSections() {
+  await connection();
+  return db
+    .select({
+      id: sections.id,
+      name: sections.name,
+      itemCount: sql<number>`count(${items.id})::int`,
+    })
+    .from(sections)
+    .leftJoin(items, eq(items.sectionId, sections.id))
+    .groupBy(sections.id)
+    .orderBy(asc(sections.sortOrder), asc(sections.name));
+}
+
+export async function getStores() {
+  await connection();
+  return db
+    .select({
+      id: stores.id,
+      name: stores.name,
+      itemCount: sql<number>`count(${items.id})::int`,
+    })
+    .from(stores)
+    .leftJoin(items, eq(items.storeId, stores.id))
+    .groupBy(stores.id)
+    .orderBy(asc(stores.sortOrder), asc(stores.name));
+}
+
+export async function getCategories() {
+  await connection();
+  return db
+    .select({
+      id: categories.id,
+      name: categories.name,
+      itemCount: sql<number>`count(${items.id})::int`,
+    })
+    .from(categories)
+    .leftJoin(items, eq(items.categoryId, categories.id))
+    .groupBy(categories.id)
+    .orderBy(asc(categories.sortOrder), asc(categories.name));
+}
+
+/** Departments in the order you walk them at one store. */
+export async function getStoreAisles(storeIdParam: string) {
+  await connection();
+  const storeId = toId(storeIdParam);
+  if (!storeId) return null;
+  const [store] = await db.select().from(stores).where(eq(stores.id, storeId));
+  if (!store) return null;
+
+  const order = sql<number>`coalesce(${storeCategories.sortOrder}, 1000 + ${categories.sortOrder})`;
+  const aisles = await db
+    .select({ id: categories.id, name: categories.name })
+    .from(categories)
+    .leftJoin(
+      storeCategories,
+      and(eq(storeCategories.categoryId, categories.id), eq(storeCategories.storeId, storeId)),
+    )
+    .orderBy(order, asc(categories.name));
+
+  return { store: { id: store.id, name: store.name }, aisles };
+}
+
+export type StockListItem = Awaited<ReturnType<typeof getStockList>>["items"][number];
+
+export async function getStockList() {
+  await connection();
+  const sectionRows = await db
+    .select({ id: sections.id, name: sections.name })
+    .from(sections)
+    .orderBy(asc(sections.sortOrder), asc(sections.name));
+  const itemRows = await db
+    .select({
+      id: items.id,
+      name: items.name,
+      brand: items.brand,
+      size: items.size,
+      photoUrl: items.photoUrl,
+      parQty: items.parQty,
+      onHand: items.onHand,
+      sectionId: items.sectionId,
+      storeName: stores.name,
+      categoryName: categories.name,
+    })
+    .from(items)
+    .leftJoin(stores, eq(stores.id, items.storeId))
+    .leftJoin(categories, eq(categories.id, items.categoryId))
+    .orderBy(asc(items.sortOrder), asc(items.name));
+  return { sections: sectionRows, items: itemRows };
+}
+
+/** Everything the item form needs: the pick lists, plus the item when editing. */
+export async function getItemFormData(itemIdParam?: string) {
+  await connection();
+  const [sectionRows, storeRows, categoryRows] = await Promise.all([
+    db.select({ id: sections.id, name: sections.name }).from(sections).orderBy(asc(sections.sortOrder), asc(sections.name)),
+    db.select({ id: stores.id, name: stores.name }).from(stores).orderBy(asc(stores.sortOrder), asc(stores.name)),
+    db.select({ id: categories.id, name: categories.name }).from(categories).orderBy(asc(categories.sortOrder), asc(categories.name)),
+  ]);
+  const lists = { sections: sectionRows, stores: storeRows, categories: categoryRows };
+
+  if (itemIdParam === undefined) return { ...lists, item: null };
+
+  const itemId = toId(itemIdParam);
+  if (!itemId) return null;
+  const [item] = await db.select().from(items).where(eq(items.id, itemId));
+  if (!item) return null;
+  const alts = await db
+    .select({ storeId: itemAltStores.storeId })
+    .from(itemAltStores)
+    .where(eq(itemAltStores.itemId, itemId));
+
+  return {
+    ...lists,
+    item: {
+      id: item.id,
+      name: item.name,
+      brand: item.brand,
+      size: item.size,
+      notes: item.notes,
+      photoUrl: item.photoUrl,
+      sectionId: item.sectionId,
+      categoryId: item.categoryId,
+      storeId: item.storeId,
+      parQty: item.parQty,
+      altStoreIds: alts.map((a) => a.storeId),
+    },
+  };
+}
