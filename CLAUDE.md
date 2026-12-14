@@ -35,8 +35,8 @@ Choices made without asking, which the owner was told about and may change:
 
 ## Status
 
-- Built and browser-tested against a local Postgres. **Not yet run against Neon or Vercel Blob, and not yet deployed.** The first real run should check `npm run db:setup` against Neon and a photo upload with `BLOB_READ_WRITE_TOKEN` set.
-- AI product lookup (added December 2026) was browser-tested with a real API key against a throwaway local database, with photos saved to `public/uploads`. Its migration (`drizzle/0001_item_store_links.sql`) still has to be applied to Neon with `npm run db:migrate`, and Vercel needs `ANTHROPIC_API_KEY`. Whether the Whole Foods photo fetch works from Vercel's servers is unknown.
+- The app is live at 135kitchen.com, deployed by Vercel from `main`, on Neon and a private Vercel Blob store. Photo upload, display and delete were tested against that store on 2026-12-13.
+- AI product lookup (added December 2026) was browser-tested with a real API key against a throwaway local database, with photos saved to `public/uploads`. All migrations through `0002` are applied to Neon. Whether Vercel has `ANTHROPIC_API_KEY` set has not been checked. Whether the Whole Foods photo fetch works from Vercel's servers is unknown.
 - Repository: https://github.com/coudron/kitchen-stock, branch `main`.
 
 ## Next features the owner asked for
@@ -58,7 +58,7 @@ Ideas raised but not requested: a "running low" flag for partly used items (half
 - **Reads:** each query function starts with `await connection()` so nothing touches the database at build time. Pages stay synchronous and put the data-fetching component inside `<Suspense>` with a skeleton. `params` and `searchParams` are promises and are awaited inside that Suspense boundary too.
 - **Writes:** actions validate with zod, return `ActionResult` (`{ ok: true }` or `{ ok: false, error }`) instead of throwing, and call `refresh()` so the current route re-renders. Client code shows `error` in a toast.
 - **Instant taps:** count and cart taps use `useOptimistic` over the server props inside `startTransition`. Do not mirror server data into `useState`.
-- **Photos:** the browser shrinks images to 1200px JPEG (`src/lib/compress-image.ts`) before posting to `/api/upload` (`uploadPhoto` in `src/lib/upload-photo.ts` does both), which keeps uploads under Vercel's request size limit. `src/lib/photos.ts` uses Vercel Blob when `BLOB_READ_WRITE_TOKEN` is set and `public/uploads` otherwise (local development only).
+- **Photos:** the browser shrinks images to 1200px JPEG (`src/lib/compress-image.ts`) before posting to `/api/upload` (`uploadPhoto` in `src/lib/upload-photo.ts` does both), which keeps uploads under Vercel's request size limit. `src/lib/photos.ts` uses Vercel Blob when `BLOB_READ_WRITE_TOKEN` is set and `public/uploads` otherwise (local development only). The owner's Blob store is **private**: photos are uploaded with `access: "private"`, saved in the database as `/api/photos/items/<uuid>.jpg`, and served by `src/app/api/photos/[...path]/route.ts`, which reads them with the token. A public store also works (the upload falls back and saves the public Blob URL).
 - **Touch targets:** primary controls are 44px or taller. Inputs are forced to 16px text on touch devices so iOS does not zoom.
 
 ## Traps in this stack

@@ -30,7 +30,7 @@ Built with Next.js (App Router), [shadcn/ui](https://ui.shadcn.com), Postgres on
 
 1. Import the repository into Vercel.
 2. Add `DATABASE_URL` (or connect Neon through the Vercel Marketplace, which sets it for you).
-3. In the project's **Storage** tab, create a **Blob** store. This adds `BLOB_READ_WRITE_TOKEN`, which the app uses for item photos.
+3. In the project's **Storage** tab, create a **Blob** store. This adds `BLOB_READ_WRITE_TOKEN`, which the app uses for photos. The store can be private or public; the app works with either.
 4. Add `ANTHROPIC_API_KEY` for the AI lookup.
 5. Deploy. Run `npm run db:setup` once against the production database if you have not already, and `npm run db:migrate` after pulling changes that add a migration.
 

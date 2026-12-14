@@ -1,11 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { del, put } from "@vercel/blob";
+import { BlobError, del, get, put } from "@vercel/blob";
 import { isKnownImageUrl } from "./store-sites";
 
 const LOCAL_DIR = path.join(process.cwd(), "public", "uploads");
 const LOCAL_PREFIX = "/uploads/";
+/** Photos in a private Blob store are served by our own route, which reads them with the token. */
+const PRIVATE_PREFIX = "/api/photos/";
+const PHOTO_PATHNAME = /^items\/[0-9a-f-]{36}\.(jpg|png|webp)$/;
+
+type BlobAccess = "public" | "private";
+/** Whether the Blob store is public or private. Learned from the first upload that succeeds. */
+let blobAccess: BlobAccess | null = null;
 
 const EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -27,8 +34,20 @@ export async function savePhoto(file: File): Promise<string> {
   const name = `${randomUUID()}.${EXTENSIONS[file.type]}`;
 
   if (process.env.BLOB_READ_WRITE_TOKEN) {
-    const blob = await put(`items/${name}`, file, { access: "public", contentType: file.type });
-    return blob.url;
+    // A store is created as either public or private and rejects uploads of the other kind,
+    // so try the kind that worked last time (private first) and fall back to the other.
+    const first: BlobAccess = blobAccess ?? "private";
+    const second: BlobAccess = first === "private" ? "public" : "private";
+    try {
+      return await putPhoto(name, file, first);
+    } catch (error) {
+      if (!(error instanceof BlobError)) throw error;
+      try {
+        return await putPhoto(name, file, second);
+      } catch {
+        throw error;
+      }
+    }
   }
 
   if (process.env.VERCEL) {
@@ -38,6 +57,28 @@ export async function savePhoto(file: File): Promise<string> {
   await mkdir(LOCAL_DIR, { recursive: true });
   await writeFile(path.join(LOCAL_DIR, name), Buffer.from(await file.arrayBuffer()));
   return `${LOCAL_PREFIX}${name}`;
+}
+
+async function putPhoto(name: string, file: File, access: BlobAccess) {
+  const blob = await put(`items/${name}`, file, { access, contentType: file.type });
+  blobAccess = access;
+  return access === "private" ? `${PRIVATE_PREFIX}${blob.pathname}` : blob.url;
+}
+
+/** The Blob pathname behind one of our private photo URLs, or null if the URL is not one. */
+function privatePathname(url: string) {
+  if (!url.startsWith(PRIVATE_PREFIX)) return null;
+  const pathname = url.slice(PRIVATE_PREFIX.length);
+  return PHOTO_PATHNAME.test(pathname) ? pathname : null;
+}
+
+/**
+ * Reads a photo from a private Blob store for the /api/photos route. Returns
+ * null when the path is not one of ours or the photo no longer exists.
+ */
+export async function readPrivatePhoto(pathname: string, ifNoneMatch?: string) {
+  if (!process.env.BLOB_READ_WRITE_TOKEN || !PHOTO_PATHNAME.test(pathname)) return null;
+  return get(pathname, { access: "private", ifNoneMatch });
 }
 
 /**
@@ -83,14 +124,16 @@ export async function deletePhoto(url: string | null | undefined) {
   try {
     if (url.startsWith(LOCAL_PREFIX)) {
       await unlink(path.join(LOCAL_DIR, path.basename(url)));
-    } else if (process.env.BLOB_READ_WRITE_TOKEN && isBlobUrl(url)) {
-      await del(url);
+    } else if (process.env.BLOB_READ_WRITE_TOKEN) {
+      const target = privatePathname(url) ?? (isBlobUrl(url) ? url : null);
+      if (target) await del(target);
     }
   } catch {
     // A leftover file is harmless; never fail a save because cleanup failed.
   }
 }
 
+/** A photo in a public Blob store, addressed by its public URL. */
 function isBlobUrl(url: string) {
   try {
     return new URL(url).hostname.endsWith(".public.blob.vercel-storage.com");
@@ -101,5 +144,5 @@ function isBlobUrl(url: string) {
 
 /** Only accept photo URLs that our own upload endpoint could have produced. */
 export function isOwnPhotoUrl(url: string) {
-  return (url.startsWith(LOCAL_PREFIX) && !url.includes("..")) || isBlobUrl(url);
+  return (url.startsWith(LOCAL_PREFIX) && !url.includes("..")) || privatePathname(url) !== null || isBlobUrl(url);
 }
