@@ -18,7 +18,7 @@ async function main() {
   const { db } = await import("../src/db");
   const { sql } = await import("drizzle-orm");
   await db.execute(
-    sql`truncate table item_alt_stores, items, store_categories, categories, stores, sections restart identity cascade`,
+    sql`truncate table item_store_links, item_alt_stores, items, store_categories, categories, stores, sections restart identity cascade`,
   );
   console.log("Local database emptied.");
   process.exit(0);

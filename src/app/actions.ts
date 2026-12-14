@@ -5,8 +5,9 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db";
-import { categories, itemAltStores, items, sections, storeCategories, stores } from "@/db/schema";
+import { categories, itemAltStores, items, itemStoreLinks, sections, storeCategories, stores } from "@/db/schema";
 import { deletePhoto, isOwnPhotoUrl } from "@/lib/photos";
+import { isSafeLink } from "@/lib/store-sites";
 
 export type ActionResult<T = undefined> =
   | ({ ok: true } & (T extends undefined ? { data?: undefined } : { data: T }))
@@ -113,6 +114,11 @@ const itemInput = z.object({
   categoryId: id.nullable(),
   storeId: id.nullable(),
   altStoreIds: z.array(id).max(50).default([]),
+  /** The product's page on a store's website. */
+  storeLinks: z
+    .array(z.object({ storeId: id, url: z.string().trim().refine(isSafeLink, "That store link could not be used.") }))
+    .max(50)
+    .default([]),
   parQty: z.number().int().min(1, "Keep at least 1 in stock.").max(99),
 });
 
@@ -121,9 +127,11 @@ export type ItemInput = z.input<typeof itemInput>;
 export async function saveItem(input: ItemInput): Promise<ActionResult<{ id: number }>> {
   try {
     const data = itemInput.parse(input);
-    const { id: itemId, altStoreIds, ...values } = data;
+    const { id: itemId, altStoreIds, storeLinks, ...values } = data;
     // An item's usual store is never also one of its alternates.
     const alternates = [...new Set(altStoreIds)].filter((storeId) => storeId !== values.storeId);
+    // One link per store; the last one given wins.
+    const links = [...new Map(storeLinks.map((link) => [link.storeId, link.url])).entries()];
 
     let previousPhoto: string | null = null;
     const savedId = await db.transaction(async (tx) => {
@@ -134,6 +142,7 @@ export async function saveItem(input: ItemInput): Promise<ActionResult<{ id: num
         previousPhoto = existing.photoUrl;
         await tx.update(items).set(values).where(eq(items.id, itemId));
         await tx.delete(itemAltStores).where(eq(itemAltStores.itemId, itemId));
+        await tx.delete(itemStoreLinks).where(eq(itemStoreLinks.itemId, itemId));
         rowId = itemId;
       } else {
         const [row] = await tx.insert(items).values(values).returning({ id: items.id });
@@ -141,6 +150,9 @@ export async function saveItem(input: ItemInput): Promise<ActionResult<{ id: num
       }
       if (alternates.length > 0) {
         await tx.insert(itemAltStores).values(alternates.map((storeId) => ({ itemId: rowId, storeId })));
+      }
+      if (links.length > 0) {
+        await tx.insert(itemStoreLinks).values(links.map(([storeId, url]) => ({ itemId: rowId, storeId, url })));
       }
       return rowId;
     });

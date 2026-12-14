@@ -2,7 +2,7 @@ import { and, asc, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { connection } from "next/server";
 import { db } from "./index";
-import { categories, itemAltStores, items, sections, storeCategories, stores } from "./schema";
+import { categories, itemAltStores, items, itemStoreLinks, sections, storeCategories, stores } from "./schema";
 
 /**
  * An item counts as "counted" for the current inventory round if someone
@@ -173,9 +173,12 @@ export async function getShoppingList(storeIdParam: string) {
       carted: sql<boolean>`${items.cartedAt} is not null`,
       cartedStoreId: items.cartedStoreId,
       cartedStoreName: cartedStore.name,
+      /** The product's page on this store's website, when the lookup found one. */
+      productUrl: itemStoreLinks.url,
     })
     .from(items)
     .leftJoin(categories, eq(categories.id, items.categoryId))
+    .leftJoin(itemStoreLinks, and(eq(itemStoreLinks.itemId, items.id), eq(itemStoreLinks.storeId, storeId)))
     .leftJoin(
       storeCategories,
       and(eq(storeCategories.categoryId, items.categoryId), eq(storeCategories.storeId, storeId)),
@@ -314,6 +317,10 @@ export async function getItemFormData(itemIdParam?: string) {
     .select({ storeId: itemAltStores.storeId })
     .from(itemAltStores)
     .where(eq(itemAltStores.itemId, itemId));
+  const storeLinks = await db
+    .select({ storeId: itemStoreLinks.storeId, url: itemStoreLinks.url })
+    .from(itemStoreLinks)
+    .where(eq(itemStoreLinks.itemId, itemId));
 
   return {
     ...lists,
@@ -329,6 +336,7 @@ export async function getItemFormData(itemIdParam?: string) {
       storeId: item.storeId,
       parQty: item.parQty,
       altStoreIds: alts.map((a) => a.storeId),
+      storeLinks,
     },
   };
 }

@@ -97,6 +97,21 @@ export const itemAltStores = pgTable(
   (t) => [primaryKey({ columns: [t.itemId, t.storeId] })],
 );
 
+/** The product's page on a store's website, found by the AI lookup. */
+export const itemStoreLinks = pgTable(
+  "item_store_links",
+  {
+    itemId: integer("item_id")
+      .notNull()
+      .references(() => items.id, { onDelete: "cascade" }),
+    storeId: integer("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.storeId] })],
+);
+
 export type Section = typeof sections.$inferSelect;
 export type Store = typeof stores.$inferSelect;
 export type Category = typeof categories.$inferSelect;

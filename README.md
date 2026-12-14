@@ -4,14 +4,14 @@ A mobile-first web app for keeping the kitchen stocked. It has three parts:
 
 - **Take inventory** – pick a kitchen section (Fridge, Back Fridge, Pantry...) and tap how many of each item is there. Every item shows its photo, brand, size and usual store, and offers only the sensible answers (an item you keep 2 of offers None / 1 / 2).
 - **Go shopping** – pick a store and get everything that is below its stock level, grouped by department in the order you walk that store. Tap items as they go in the cart, then finish the trip to mark them restocked.
-- **Stock list** – the standard list of what the house should have: items with photos, kitchen sections, stores, departments and each store's aisle order.
+- **Stock list** – the standard list of what the house should have: items with photos, kitchen sections, stores, departments and each store's aisle order. Type an item's name and **Look up with AI** finds it on the Publix and Whole Foods websites and fills in the brand, size, department, product photo and a link to the product page at each store.
 
-Built with Next.js (App Router), [shadcn/ui](https://ui.shadcn.com), Postgres on Neon via Drizzle ORM, and Vercel Blob for photos.
+Built with Next.js (App Router), [shadcn/ui](https://ui.shadcn.com), Postgres on Neon via Drizzle ORM, Vercel Blob for photos, and the Claude API for the product lookup.
 
 ## Setup
 
 1. **Database.** Create a project at [neon.tech](https://neon.tech) and copy the *pooled* connection string.
-2. **Environment.** Copy `.env.example` to `.env.local` and set `DATABASE_URL`.
+2. **Environment.** Copy `.env.example` to `.env.local` and set `DATABASE_URL`. Add `ANTHROPIC_API_KEY` to use the AI lookup.
 3. **Install and create the tables.**
 
    ```bash
@@ -31,7 +31,8 @@ Built with Next.js (App Router), [shadcn/ui](https://ui.shadcn.com), Postgres on
 1. Import the repository into Vercel.
 2. Add `DATABASE_URL` (or connect Neon through the Vercel Marketplace, which sets it for you).
 3. In the project's **Storage** tab, create a **Blob** store. This adds `BLOB_READ_WRITE_TOKEN`, which the app uses for item photos.
-4. Deploy. Run `npm run db:setup` once against the production database if you have not already.
+4. Add `ANTHROPIC_API_KEY` for the AI lookup.
+5. Deploy. Run `npm run db:setup` once against the production database if you have not already, and `npm run db:migrate` after pulling changes that add a migration.
 
 Without a Blob token, local development saves photos to `public/uploads` instead.
 
@@ -48,6 +49,8 @@ Without a Blob token, local development saves photos to `public/uploads` instead
 | Usual store / also fine to buy at | An item appears on its usual store's list. Other stores that carry it can optionally include it with the "Also pick up items from other stores" switch. |
 | Aisle order | Each store has its own ordering of departments. Shopping lists follow it. |
 | Finishing a trip | Items checked off at that store are set back to their stock level. Unchecked items stay on the list. |
+| AI lookup | On the item form, Claude searches the websites of the stores on your list that it knows (Publix, Whole Foods), picks the matching product and fills in the form. Nothing is saved until you tap Save, and Undo puts the form back. Each lookup takes about 20 seconds and costs roughly 15 to 25 cents in API usage. |
+| Product pages | Links to the item on each store's website, found by the lookup. They show on the item form and as a link icon on that store's shopping list. |
 
 ## Project layout
 
@@ -56,7 +59,7 @@ src/app            Pages (home, inventory, shop, manage) and server actions
 src/app/actions.ts All data changes (server actions)
 src/components     Screens' interactive parts and shadcn/ui components (components/ui)
 src/db             Drizzle schema, database client and read queries
-src/lib            Photo storage, image compression, small helpers
+src/lib            Photo storage, image compression, AI product lookup, small helpers
 drizzle            SQL migrations
 scripts/seed.ts    Starter data
 e2e/smoke.cjs      Browser smoke test

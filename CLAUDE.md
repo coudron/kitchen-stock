@@ -27,16 +27,20 @@ Choices made without asking, which the owner was told about and may change:
 - Items never counted (`on_hand` null) are not on shopping lists.
 - Items with no usual store appear on every store's list.
 - Finishing a trip sets carted items back to their stock level; it does not ask how many were bought.
+- AI lookup fills the form but never saves by itself; the person checks it and taps Save, and Undo restores what was there. It overwrites name, brand, size, photo and store links, sets the department only when none is chosen, and never changes the usual store or the alternates.
+- The lookup searches only the stores on the stock list whose names match a known website (`src/lib/store-sites.ts`: Publix, Whole Foods). Adding a chain means adding an entry there.
+- The lookup model is `claude-opus-5-5` at low effort (`MODEL` in `src/lib/product-lookup.ts`): about 20 seconds and 15 to 25 cents per lookup. The owner was told a cheaper model is an option.
 - Seed data (`scripts/seed.ts`) is the owner's own examples: Fridge, Back Fridge, Freezer, Pantry; Publix, Whole Foods; soy sauce, mayonnaise, milk, iced coffee, non-fat milk, rice, ketchup.
 
 ## Status
 
 - Built and browser-tested against a local Postgres. **Not yet run against Neon or Vercel Blob, and not yet deployed.** The first real run should check `npm run db:setup` against Neon and a photo upload with `BLOB_READ_WRITE_TOKEN` set.
+- AI product lookup (added December 2026) was browser-tested with a real API key against a throwaway local database, with photos saved to `public/uploads`. Its migration (`drizzle/0001_item_store_links.sql`) still has to be applied to Neon with `npm run db:migrate`, and Vercel needs `ANTHROPIC_API_KEY`. Whether the Whole Foods photo fetch works from Vercel's servers is unknown.
 - Repository: https://github.com/coudron/kitchen-stock, branch `main`.
 
 ## Next features the owner asked for
 
-1. **AI chat during inventory**, using Anthropic through an API key. The owner wants to talk to it while counting: it shows an item's image, and the owner (or chef) says what is and is not in stock, and it records the counts. Natural shape: a chat panel on the inventory section screen whose tools call the existing `setOnHand` logic, stepping through the section's items one at a time. Use the latest Claude models and keep the key server-side (`ANTHROPIC_API_KEY`).
+1. **AI chat during inventory**, using Anthropic through an API key (the SDK and key are already in place for the product lookup). The owner wants to talk to it while counting: it shows an item's image, and the owner (or chef) says what is and is not in stock, and it records the counts. Natural shape: a chat panel on the inventory section screen whose tools call the existing `setOnHand` logic, stepping through the section's items one at a time. Use the latest Claude models and keep the key server-side (`ANTHROPIC_API_KEY`).
 2. **Access control** (a shared PIN was the suggested simple option).
 
 Ideas raised but not requested: a "running low" flag for partly used items (half a bag of rice), manual shelf ordering of items inside a section (`items.sort_order` exists but nothing edits it yet), and count history.
@@ -45,6 +49,7 @@ Ideas raised but not requested: a "running low" flag for partly used items (half
 
 - `src/db/schema.ts` – tables. `src/db/queries.ts` – every read. `src/app/actions.ts` – every write (server actions).
 - Pages are thin server components in `src/app`; the interactive part of each screen is one client component in `src/components/{inventory,shop,manage}`.
+- AI product lookup: `src/lib/product-lookup.ts` (the Claude call and photo choice), `src/lib/store-sites.ts` (known store websites and URL checks), `src/app/api/lookup/route.ts` (called by the item form). Store links live in `item_store_links`, one per item and store.
 - `src/components/ui` is shadcn/ui. `src/components/manage/editable-list.tsx` is the shared add/rename/delete/reorder list used for sections, stores, departments and aisle order.
 
 ## Conventions to keep
@@ -62,6 +67,8 @@ Ideas raised but not requested: a "running low" flag for partly used items (half
 - **`deleteItem` redirects** from the server after deleting, because re-rendering the edit page of a deleted item would show a 404.
 - **shadcn components were copied by hand** from the `new-york-v4` registry in the shadcn GitHub repo, because the original build environment could not reach ui.shadcn.com. `components.json` is in place, so `npx shadcn@latest add <name>` should work on a normal network. `sonner.tsx` was edited to drop the `next-themes` dependency.
 - **`db:reset` only works on localhost** by design. Never point it, or the smoke test, at Neon.
+- **The two store websites behave in opposite ways.** Claude's web fetch can read Publix product pages (that is where the Publix photo URL comes from) but is refused by Whole Foods. Our own server can read Whole Foods product pages (the photo comes from their schema.org metadata) but gets a bot challenge from Publix. `lookupProduct` tries both routes. Publix product pages do not show the package size, so it comes from search results. Do not add calls to the stores' private search APIs.
+- **Lookup output is untrusted.** Links are kept only if they are https on the store's own domain, and photos are downloaded only from the image hosts listed in `store-sites.ts`, then copied into our own storage so `isOwnPhotoUrl` still holds.
 
 ## Checking your work
 
@@ -77,5 +84,9 @@ npm run db:reset
 npm run dev
 npm run test:e2e
 ```
+
+No Postgres on the machine? `npx pglite-server --port=54329 --max-connections=10` (packages `@electric-sql/pglite` and `@electric-sql/pglite-socket`, installed outside the repo) gives a throwaway one; point `DATABASE_URL` at `postgresql://postgres:postgres@127.0.0.1:54329/postgres?sslmode=disable` and run `npm run db:setup`.
+
+The AI lookup has no automated test because it calls the paid API and live store sites. Check it by hand on the item form.
 
 `docs/screenshots/` has reference screenshots of the four main screens.

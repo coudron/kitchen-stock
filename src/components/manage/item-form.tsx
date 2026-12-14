@@ -1,8 +1,8 @@
 "use client";
 
-import { Camera, Loader2, Minus, Plus, Trash2 } from "lucide-react";
+import { Camera, ExternalLink, Loader2, Minus, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { deleteItem, saveItem } from "@/app/actions";
 import { ItemPhoto } from "@/components/item-photo";
@@ -24,8 +24,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { compressImage } from "@/lib/compress-image";
+import type { LookupResult } from "@/lib/product-lookup";
+import { joinNames, siteForStoreName } from "@/lib/store-sites";
 
 type Option = { id: number; name: string };
+type StoreLink = { storeId: number; url: string };
 type FormItem = {
   id: number;
   name: string;
@@ -38,7 +41,23 @@ type FormItem = {
   storeId: number | null;
   parQty: number;
   altStoreIds: number[];
+  storeLinks: StoreLink[];
 };
+/** What an AI lookup replaced, kept so it can be undone, plus what to tell the person about it. */
+type LookupFill = {
+  before: {
+    name: string;
+    brand: string;
+    size: string;
+    photoUrl: string | null;
+    categoryId: number | null;
+    storeLinks: StoreLink[];
+  };
+  storeNames: string[];
+  gotPhoto: boolean;
+  note: string;
+};
+type LookupResponse = { ok: true; data: LookupResult } | { ok: false; error: string };
 type Props = {
   item: FormItem | null;
   defaultSectionId: number | null;
@@ -73,14 +92,91 @@ function ItemFormFields({ item, defaultSectionId, sections, stores, categories }
   const [storeId, setStoreId] = useState<number | null>(item?.storeId ?? null);
   const [altStoreIds, setAltStoreIds] = useState<number[]>(item?.altStoreIds ?? []);
   const [parQty, setParQty] = useState(item?.parQty ?? 1);
+  const [storeLinks, setStoreLinks] = useState<StoreLink[]>(item?.storeLinks ?? []);
 
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [lookingUp, setLookingUp] = useState(false);
+  const [lookupFill, setLookupFill] = useState<LookupFill | null>(null);
+  const lookupAbort = useRef<AbortController | null>(null);
   const [saving, startSaving] = useTransition();
   const [deleting, startDeleting] = useTransition();
-  const busy = saving || deleting || uploading;
+  const busy = saving || deleting || uploading || lookingUp;
 
   const otherStores = stores.filter((store) => store.id !== storeId);
+  // The store websites the AI lookup can search, going by the stores on the stock list.
+  const lookupSites = joinNames([
+    ...new Set(stores.map((store) => siteForStoreName(store.name)?.label).filter((label) => label !== undefined)),
+  ]);
+
+  useEffect(() => () => lookupAbort.current?.abort(), []);
+
+  async function lookUp() {
+    if (name.trim().length < 2) {
+      setError("Type what the item is first, then look it up.");
+      nameRef.current?.focus();
+      return;
+    }
+    const controller = new AbortController();
+    lookupAbort.current = controller;
+    setError(null);
+    setLookupFill(null);
+    setLookingUp(true);
+    try {
+      const response = await fetch("/api/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, brand, size, storeId }),
+        signal: controller.signal,
+      });
+      const result = (await response.json().catch(() => null)) as LookupResponse | null;
+      if (!result?.ok) throw new Error(result?.error ?? "The lookup failed. Please try again.");
+
+      const found = result.data;
+      const before = { name, brand, size, photoUrl, categoryId, storeLinks };
+      if (found.name) setName(found.name);
+      if (found.brand) setBrand(found.brand);
+      if (found.size) setSize(found.size);
+      if (found.photoUrl) setPhotoUrl(found.photoUrl);
+      // A department someone already chose is theirs to keep.
+      if (found.categoryId !== null && categoryId === null) setCategoryId(found.categoryId);
+      setStoreLinks(found.links.map((link) => ({ storeId: link.storeId, url: link.url })));
+      setLookupFill({
+        before,
+        storeNames: found.links.map((link) => link.storeName),
+        gotPhoto: found.photoUrl !== null,
+        note: found.note,
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      // fetch() itself rejects with a TypeError when the network is down.
+      const offline = !(err instanceof Error) || err instanceof TypeError;
+      toast.error(offline ? "The lookup failed. Check your connection and try again." : err.message);
+    } finally {
+      if (lookupAbort.current === controller) {
+        lookupAbort.current = null;
+        setLookingUp(false);
+      }
+    }
+  }
+
+  function cancelLookup() {
+    lookupAbort.current?.abort();
+    lookupAbort.current = null;
+    setLookingUp(false);
+  }
+
+  function undoLookup() {
+    if (!lookupFill) return;
+    const { before } = lookupFill;
+    setName(before.name);
+    setBrand(before.brand);
+    setSize(before.size);
+    setPhotoUrl(before.photoUrl);
+    setCategoryId(before.categoryId);
+    setStoreLinks(before.storeLinks);
+    setLookupFill(null);
+  }
 
   async function choosePhoto(file: File | undefined) {
     if (!file) return;
@@ -126,6 +222,7 @@ function ItemFormFields({ item, defaultSectionId, sections, stores, categories }
           categoryId,
           storeId,
           altStoreIds,
+          storeLinks,
           parQty,
         });
         if (!result.ok) {
@@ -141,6 +238,8 @@ function ItemFormFields({ item, defaultSectionId, sections, stores, categories }
           setNotes("");
           setPhotoUrl(null);
           setParQty(1);
+          setStoreLinks([]);
+          setLookupFill(null);
           nameRef.current?.focus();
           window.scrollTo({ top: 0 });
         } else {
@@ -229,6 +328,51 @@ function ItemFormFields({ item, defaultSectionId, sections, stores, categories }
             className="h-11"
           />
         </Field>
+
+        {lookupSites ? (
+          <div className="space-y-2">
+            {lookingUp ? (
+              <div className="flex items-center gap-2">
+                <p role="status" className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border px-3 text-sm font-medium">
+                  <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
+                  <span className="truncate">Searching {lookupSites}…</span>
+                </p>
+                <Button type="button" variant="ghost" className="h-11" onClick={cancelLookup}>
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <Button type="button" variant="outline" className="h-11 w-full" disabled={busy} onClick={lookUp}>
+                <Sparkles aria-hidden /> Look up with AI
+              </Button>
+            )}
+            {lookupFill ? (
+              <div role="status" className="flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="font-medium">
+                    Filled in from {joinNames(lookupFill.storeNames)}. Check it, then save.
+                  </p>
+                  {lookupFill.note ? <p className="text-muted-foreground">{lookupFill.note}</p> : null}
+                  {lookupFill.gotPhoto ? null : (
+                    <p className="text-muted-foreground">No product photo could be fetched, so add your own.</p>
+                  )}
+                </div>
+                <Button type="button" variant="ghost" size="sm" className="-mr-1.5 shrink-0" onClick={undoLookup}>
+                  Undo
+                </Button>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {lookingUp
+                  ? "This takes about 20 seconds."
+                  : name.trim()
+                    ? `Finds this on ${lookupSites} and fills in the brand, size, photo and store links.`
+                    : `Type something like “Kikkoman soy sauce”, then tap to fill in the brand, size, photo and store links from ${lookupSites}.`}
+              </p>
+            )}
+          </div>
+        ) : null}
+
         <div className="grid grid-cols-2 gap-3">
           <Field label="Brand" htmlFor={`${formId}-brand`}>
             <Input
@@ -381,6 +525,43 @@ function ItemFormFields({ item, defaultSectionId, sections, stores, categories }
           </fieldset>
         ) : null}
 
+        {storeLinks.length > 0 ? (
+          <div className="space-y-2">
+            <p id={`${formId}-links`} className="text-sm font-medium">
+              Product pages
+            </p>
+            <ul aria-labelledby={`${formId}-links`} className="divide-y overflow-hidden rounded-lg border">
+              {storeLinks.map((link) => {
+                const storeName = stores.find((store) => store.id === link.storeId)?.name ?? "Store";
+                return (
+                  <li key={link.storeId} className="flex items-center">
+                    <a
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex h-11 min-w-0 flex-1 items-center gap-2 px-3 text-sm outline-none hover:bg-accent/50 focus-visible:bg-accent"
+                    >
+                      <ExternalLink className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="shrink-0 font-medium">{storeName}</span>
+                      <span className="truncate text-muted-foreground">{linkLabel(link.url)}</span>
+                    </a>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-11 shrink-0 text-muted-foreground"
+                      aria-label={`Remove the ${storeName} link`}
+                      onClick={() => setStoreLinks((links) => links.filter((other) => other.storeId !== link.storeId))}
+                    >
+                      <X aria-hidden />
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
+
         <Field label="Notes (optional)" htmlFor={`${formId}-notes`}>
           <Textarea
             id={`${formId}-notes`}
@@ -433,6 +614,16 @@ function ItemFormFields({ item, defaultSectionId, sections, stores, categories }
       </div>
     </form>
   );
+}
+
+/** "publix.com/pd/kikkoman-soy-sauce/…", enough to recognise the page at a glance. */
+function linkLabel(url: string) {
+  try {
+    const { hostname, pathname } = new URL(url);
+    return `${hostname.replace(/^www\./, "")}${pathname}`;
+  } catch {
+    return url;
+  }
 }
 
 function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: React.ReactNode }) {

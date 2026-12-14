@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, PartyPopper } from "lucide-react";
+import { Check, ExternalLink, PartyPopper } from "lucide-react";
 import Link from "next/link";
 import { useId, useOptimistic, useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -194,13 +194,13 @@ function ShoppingRow({
   const elsewhere = item.carted && item.cartedStoreId !== store.id;
 
   return (
-    <li>
+    <li className="flex items-stretch">
       <button
         type="button"
         role="checkbox"
         aria-checked={item.carted}
         onClick={() => onToggle(item, !item.carted)}
-        className="flex w-full items-center gap-3 p-3 text-left transition-colors outline-none hover:bg-accent/50 focus-visible:bg-accent active:bg-accent"
+        className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left transition-colors outline-none hover:bg-accent/50 focus-visible:bg-accent active:bg-accent"
       >
         <span
           aria-hidden
@@ -234,6 +234,17 @@ function ShoppingRow({
           ×{item.needQty}
         </span>
       </button>
+      {item.productUrl ? (
+        <a
+          href={item.productUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`${item.name} on the ${store.name} website`}
+          className="flex w-11 shrink-0 items-center justify-center border-l text-muted-foreground transition-colors outline-none hover:bg-accent/50 hover:text-foreground focus-visible:bg-accent"
+        >
+          <ExternalLink className="size-4" aria-hidden />
+        </a>
+      ) : null}
     </li>
   );
 }
