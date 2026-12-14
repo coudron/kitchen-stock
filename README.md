@@ -59,6 +59,8 @@ src/db             Drizzle schema, database client and read queries
 src/lib            Photo storage, image compression, small helpers
 drizzle            SQL migrations
 scripts/seed.ts    Starter data
+e2e/smoke.cjs      Browser smoke test
+CLAUDE.md          Project notes, decisions and roadmap for AI coding sessions
 ```
 
 ## Useful commands
@@ -71,3 +73,5 @@ scripts/seed.ts    Starter data
 | `npm run db:migrate` | Apply migrations |
 | `npm run db:seed` | Add starter data to an empty database |
 | `npm run db:studio` | Browse the database with Drizzle Studio |
+| `npm run db:reset` | Empty and reseed a **local** database (refuses to run against anything else) |
+| `npm run test:e2e` | Browser smoke test of all three flows. Needs Playwright, a running dev server and a freshly reset local database |
