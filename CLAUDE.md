@@ -11,6 +11,7 @@ A household kitchen stock list and grocery shopping app. A chef comes in and ver
 - **Inventory:** choose a kitchen section (Fridge, Back Fridge, Pantry...). Each item shows name, photo, size, brand and the grocery store it usually comes from. The app knows whether the house keeps 1, 2, 3... of an item and offers only those logical answers.
 - **Shopping:** choose a store (Publix, Whole Foods...). The list is ordered by the flow through that store (all dairy, then all produce, then protein...) and items are checked off as they go in the cart.
 - **Stock list:** the owner defines the standard list, per section, with photos.
+- **Section photos:** each kitchen section (front fridge, back fridge, pantry, theater mini fridge...) can have a photo of the place, taken on Stock list → Kitchen sections. It shows on the inventory section picker and, tappable, in the header of the count screen.
 
 ## Decisions already made with the owner
 
@@ -50,14 +51,14 @@ Ideas raised but not requested: a "running low" flag for partly used items (half
 - `src/db/schema.ts` – tables. `src/db/queries.ts` – every read. `src/app/actions.ts` – every write (server actions).
 - Pages are thin server components in `src/app`; the interactive part of each screen is one client component in `src/components/{inventory,shop,manage}`.
 - AI product lookup: `src/lib/product-lookup.ts` (the Claude call and photo choice), `src/lib/store-sites.ts` (known store websites and URL checks), `src/app/api/lookup/route.ts` (called by the item form). Store links live in `item_store_links`, one per item and store.
-- `src/components/ui` is shadcn/ui. `src/components/manage/editable-list.tsx` is the shared add/rename/delete/reorder list used for sections, stores, departments and aisle order.
+- `src/components/ui` is shadcn/ui. `src/components/manage/editable-list.tsx` is the shared add/rename/delete/reorder list used for sections, stores, departments and aisle order. Passing it `photoAction` (sections do) adds a photo to every row.
 
 ## Conventions to keep
 
 - **Reads:** each query function starts with `await connection()` so nothing touches the database at build time. Pages stay synchronous and put the data-fetching component inside `<Suspense>` with a skeleton. `params` and `searchParams` are promises and are awaited inside that Suspense boundary too.
 - **Writes:** actions validate with zod, return `ActionResult` (`{ ok: true }` or `{ ok: false, error }`) instead of throwing, and call `refresh()` so the current route re-renders. Client code shows `error` in a toast.
 - **Instant taps:** count and cart taps use `useOptimistic` over the server props inside `startTransition`. Do not mirror server data into `useState`.
-- **Photos:** the browser shrinks images to 1200px JPEG (`src/lib/compress-image.ts`) before posting to `/api/upload`, which keeps uploads under Vercel's request size limit. `src/lib/photos.ts` uses Vercel Blob when `BLOB_READ_WRITE_TOKEN` is set and `public/uploads` otherwise (local development only).
+- **Photos:** the browser shrinks images to 1200px JPEG (`src/lib/compress-image.ts`) before posting to `/api/upload` (`uploadPhoto` in `src/lib/upload-photo.ts` does both), which keeps uploads under Vercel's request size limit. `src/lib/photos.ts` uses Vercel Blob when `BLOB_READ_WRITE_TOKEN` is set and `public/uploads` otherwise (local development only).
 - **Touch targets:** primary controls are 44px or taller. Inputs are forced to 16px text on touch devices so iOS does not zoom.
 
 ## Traps in this stack

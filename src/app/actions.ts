@@ -15,6 +15,11 @@ export type ActionResult<T = undefined> =
 
 const id = z.number().int().positive();
 const name = z.string().trim().min(1, "Enter a name.").max(80, "That name is too long.");
+/** Only photo URLs that our own upload endpoint could have produced. */
+const ownPhoto = z
+  .string()
+  .nullable()
+  .refine((url) => url === null || isOwnPhotoUrl(url), "That photo could not be used.");
 
 function fail(error: unknown, fallback = "Something went wrong. Please try again."): { ok: false; error: string } {
   if (error instanceof z.ZodError) {
@@ -106,10 +111,7 @@ const itemInput = z.object({
   brand: z.string().trim().max(80).default(""),
   size: z.string().trim().max(80).default(""),
   notes: z.string().trim().max(500).default(""),
-  photoUrl: z
-    .string()
-    .nullable()
-    .refine((url) => url === null || isOwnPhotoUrl(url), "That photo could not be used."),
+  photoUrl: ownPhoto,
   sectionId: id,
   categoryId: id.nullable(),
   storeId: id.nullable(),
@@ -216,6 +218,22 @@ export async function renameSection(sectionId: number, value: string): Promise<A
   }
 }
 
+/** Sets or clears the photo of the place a section is: the fridge, the pantry shelves... */
+export async function setSectionPhoto(sectionId: number, photoUrl: string | null): Promise<ActionResult> {
+  try {
+    const parsed = id.parse(sectionId);
+    const url = ownPhoto.parse(photoUrl);
+    const [existing] = await db.select({ photoUrl: sections.photoUrl }).from(sections).where(eq(sections.id, parsed));
+    if (!existing) return { ok: false, error: "That section no longer exists." };
+    await db.update(sections).set({ photoUrl: url }).where(eq(sections.id, parsed));
+    if (existing.photoUrl && existing.photoUrl !== url) await deletePhoto(existing.photoUrl);
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
 export async function deleteSection(sectionId: number): Promise<ActionResult> {
   try {
     const parsed = id.parse(sectionId);
@@ -229,7 +247,8 @@ export async function deleteSection(sectionId: number): Promise<ActionResult> {
         error: `This section still has ${count} item${count === 1 ? "" : "s"}. Move or delete them first.`,
       };
     }
-    await db.delete(sections).where(eq(sections.id, parsed));
+    const [row] = await db.delete(sections).where(eq(sections.id, parsed)).returning({ photoUrl: sections.photoUrl });
+    await deletePhoto(row?.photoUrl);
     refresh();
     return { ok: true };
   } catch (error) {

@@ -23,9 +23,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { compressImage } from "@/lib/compress-image";
 import type { LookupResult } from "@/lib/product-lookup";
 import { joinNames, siteForStoreName } from "@/lib/store-sites";
+import { uploadPhoto } from "@/lib/upload-photo";
 
 type Option = { id: number; name: string };
 type StoreLink = { storeId: number; url: string };
@@ -183,12 +183,7 @@ function ItemFormFields({ item, defaultSectionId, sections, stores, categories }
     setUploading(true);
     setError(null);
     try {
-      const body = new FormData();
-      body.append("file", await compressImage(file));
-      const response = await fetch("/api/upload", { method: "POST", body });
-      const result = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
-      if (!response.ok || !result?.url) throw new Error(result?.error ?? "The photo could not be uploaded.");
-      setPhotoUrl(result.url);
+      setPhotoUrl(await uploadPhoto(file));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "The photo could not be uploaded.");
     } finally {

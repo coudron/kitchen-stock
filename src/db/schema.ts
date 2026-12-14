@@ -12,6 +12,8 @@ import {
 export const sections = pgTable("sections", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
+  /** A photo of the place itself, so whoever is counting can find it. */
+  photoUrl: text("photo_url"),
   sortOrder: integer("sort_order").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

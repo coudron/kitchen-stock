@@ -2,7 +2,7 @@
 
 A mobile-first web app for keeping the kitchen stocked. It has three parts:
 
-- **Take inventory** – pick a kitchen section (Fridge, Back Fridge, Pantry...) and tap how many of each item is there. Every item shows its photo, brand, size and usual store, and offers only the sensible answers (an item you keep 2 of offers None / 1 / 2).
+- **Take inventory** – pick a kitchen section (Fridge, Back Fridge, Pantry...) and tap how many of each item is there. Each section can have a photo of the place itself, so whoever is counting knows which fridge or shelf is meant. Every item shows its photo, brand, size and usual store, and offers only the sensible answers (an item you keep 2 of offers None / 1 / 2).
 - **Go shopping** – pick a store and get everything that is below its stock level, grouped by department in the order you walk that store. Tap items as they go in the cart, then finish the trip to mark them restocked.
 - **Stock list** – the standard list of what the house should have: items with photos, kitchen sections, stores, departments and each store's aisle order. Type an item's name and **Look up with AI** finds it on the Publix and Whole Foods websites and fills in the brand, size, department, product photo and a link to the product page at each store.
 

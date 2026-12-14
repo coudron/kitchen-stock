@@ -38,6 +38,7 @@ export async function getSectionsWithProgress() {
     .select({
       id: sections.id,
       name: sections.name,
+      photoUrl: sections.photoUrl,
       itemCount: sql<number>`count(${items.id})::int`,
       countedCount: sql<number>`count(${items.id}) filter (where ${countedRecently})::int`,
       needCount: sql<number>`count(${items.id}) filter (where ${needsRestock})::int`,
@@ -60,7 +61,7 @@ export async function getInventorySection(sectionIdParam: string) {
   if (!sectionId) return null;
 
   const allSections = await db
-    .select({ id: sections.id, name: sections.name })
+    .select({ id: sections.id, name: sections.name, photoUrl: sections.photoUrl })
     .from(sections)
     .orderBy(asc(sections.sortOrder), asc(sections.name));
   const index = allSections.findIndex((s) => s.id === sectionId);
@@ -212,6 +213,7 @@ export async function getSections() {
     .select({
       id: sections.id,
       name: sections.name,
+      photoUrl: sections.photoUrl,
       itemCount: sql<number>`count(${items.id})::int`,
     })
     .from(sections)

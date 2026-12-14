@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { CountList } from "@/components/inventory/count-list";
+import { SectionPhoto } from "@/components/inventory/section-photo";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { getInventorySection } from "@/db/queries";
@@ -34,7 +35,9 @@ async function Section({ params }: Props) {
 
   return (
     <>
-      <PageHeader title={data.section.name} backHref="/inventory" backLabel="All sections" />
+      <PageHeader title={data.section.name} backHref="/inventory" backLabel="All sections">
+        {data.section.photoUrl ? <SectionPhoto name={data.section.name} photoUrl={data.section.photoUrl} /> : null}
+      </PageHeader>
       <CountList section={data.section} nextSection={data.nextSection} items={data.items} />
     </>
   );
