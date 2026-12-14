@@ -81,7 +81,7 @@ async function Summary() {
 
   return (
     <dl className="grid grid-cols-3 divide-x rounded-xl border bg-card text-center">
-      <Stat value={summary.total} label={summary.total === 1 ? "item stocked" : "items stocked"} />
+      <Stat value={summary.stocked} label={summary.stocked === 1 ? "item stocked" : "items stocked"} />
       <Stat value={summary.need} label="to buy" tone={summary.need > 0 ? "text-amber-600" : undefined} />
       <Stat value={summary.uncounted} label="never counted" />
     </dl>

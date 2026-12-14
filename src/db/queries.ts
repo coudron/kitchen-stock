@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { connection } from "next/server";
 import { db } from "./index";
@@ -10,6 +10,12 @@ import { categories, itemAltStores, items, itemStoreLinks, sections, storeCatego
  */
 const countedRecently = sql<boolean>`coalesce(${items.checkedAt} > now() - interval '12 hours', false)`;
 const needsRestock = sql<boolean>`coalesce(${items.onHand} < ${items.parQty}, false)`;
+/**
+ * An item set to keep 0 stays on the stock list but is not stocked right now
+ * (out of season, say), so inventory leaves it out. Shopping needs no check:
+ * nothing can be below 0.
+ */
+const keptInStock = gt(items.parQty, 0);
 
 function toId(value: string | number) {
   const id = Number(value);
@@ -23,8 +29,9 @@ export async function getHomeSummary() {
   const [row] = await db
     .select({
       total: sql<number>`count(*)::int`,
+      stocked: sql<number>`count(*) filter (where ${keptInStock})::int`,
       need: sql<number>`count(*) filter (where ${items.onHand} < ${items.parQty})::int`,
-      uncounted: sql<number>`count(*) filter (where ${items.onHand} is null)`.mapWith(Number),
+      uncounted: sql<number>`count(*) filter (where ${items.onHand} is null and ${keptInStock})`.mapWith(Number),
     })
     .from(items);
   return row;
@@ -39,9 +46,11 @@ export async function getSectionsWithProgress() {
       id: sections.id,
       name: sections.name,
       photoUrl: sections.photoUrl,
-      itemCount: sql<number>`count(${items.id})::int`,
-      countedCount: sql<number>`count(${items.id}) filter (where ${countedRecently})::int`,
+      /** Items to count here; those set to keep 0 are in `notStockedCount` instead. */
+      itemCount: sql<number>`count(${items.id}) filter (where ${keptInStock})::int`,
+      countedCount: sql<number>`count(${items.id}) filter (where ${countedRecently} and ${keptInStock})::int`,
       needCount: sql<number>`count(${items.id}) filter (where ${needsRestock})::int`,
+      notStockedCount: sql<number>`count(${items.id}) filter (where ${items.parQty} = 0)::int`,
     })
     .from(sections)
     .leftJoin(items, eq(items.sectionId, sections.id))
@@ -83,12 +92,18 @@ export async function getInventorySection(sectionIdParam: string) {
     })
     .from(items)
     .leftJoin(stores, eq(stores.id, items.storeId))
-    .where(eq(items.sectionId, sectionId))
+    .where(and(eq(items.sectionId, sectionId), keptInStock))
     .orderBy(asc(items.sortOrder), asc(items.name));
+  const [{ notStocked }] = await db
+    .select({ notStocked: sql<number>`count(*)::int` })
+    .from(items)
+    .where(and(eq(items.sectionId, sectionId), eq(items.parQty, 0)));
 
   return {
     section: allSections[index],
     nextSection: allSections[index + 1] ?? null,
+    /** Items that belong here but are set to keep 0, so they are not in `items`. */
+    notStocked,
     items: rows.map((r) => ({ ...r, checkedAt: r.checkedAt?.toISOString() ?? null })),
   };
 }

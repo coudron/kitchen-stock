@@ -421,8 +421,8 @@ function ItemFormFields({ item, defaultSectionId, sections, stores, categories }
               size="icon"
               className="size-11"
               aria-label="One fewer"
-              disabled={parQty <= 1}
-              onClick={() => setParQty((qty) => Math.max(1, qty - 1))}
+              disabled={parQty <= 0}
+              onClick={() => setParQty((qty) => Math.max(0, qty - 1))}
             >
               <Minus aria-hidden />
             </Button>
@@ -441,7 +441,9 @@ function ItemFormFields({ item, defaultSectionId, sections, stores, categories }
               <Plus aria-hidden />
             </Button>
             <p className="text-xs text-muted-foreground">
-              Anything below {parQty} at inventory goes on the shopping list.
+              {parQty === 0
+                ? "Not stocked right now. It stays on this list but is left out of inventory and shopping."
+                : `Anything below ${parQty} at inventory goes on the shopping list.`}
             </p>
           </div>
         </div>

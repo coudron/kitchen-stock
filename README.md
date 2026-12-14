@@ -42,7 +42,7 @@ Without a Blob token, local development saves photos to `public/uploads` instead
 
 | Concept | Meaning |
 | --- | --- |
-| Stock level (`par_qty`) | How many of an item the house should have. |
+| Stock level (`par_qty`) | How many of an item the house should have. 0 means "not stocked right now": the item stays on the stock list but is left out of inventory and shopping. |
 | On hand (`on_hand`) | How many were there at the last count. Empty means never counted. |
 | Needs buying | `on_hand < par_qty`. The quantity to buy is the difference. |
 | Counted | The count was confirmed in the last 12 hours. Older counts are shown as "last count" and can be confirmed with one tap. |

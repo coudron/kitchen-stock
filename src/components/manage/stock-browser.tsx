@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { StockListItem } from "@/db/queries";
 import { itemDetail, plural } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 export function StockBrowser({
   sections,
@@ -82,18 +83,26 @@ export function StockBrowser({
               <ul className="divide-y overflow-hidden rounded-xl border bg-card">
                 {sectionItems.map((item) => {
                   const detail = itemDetail(item.brand, item.size);
+                  const notStocked = item.parQty === 0;
                   return (
                     <li key={item.id}>
                       <Link
                         href={`/manage/items/${item.id}`}
                         className="flex items-center gap-3 p-3 transition-colors hover:bg-accent/50 active:bg-accent"
                       >
-                        <ItemPhoto src={item.photoUrl} alt="" className="size-14" sizes="112px" />
+                        <ItemPhoto
+                          src={item.photoUrl}
+                          alt=""
+                          className={cn("size-14", notStocked && "opacity-50")}
+                          sizes="112px"
+                        />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate leading-snug font-semibold">{item.name}</p>
+                          <p className={cn("truncate leading-snug font-semibold", notStocked && "text-muted-foreground")}>
+                            {item.name}
+                          </p>
                           {detail ? <p className="truncate text-sm text-muted-foreground">{detail}</p> : null}
                           <p className="truncate text-xs text-muted-foreground">
-                            Keep {item.parQty}
+                            {notStocked ? "Not stocked now" : `Keep ${item.parQty}`}
                             {item.storeName ? ` · ${item.storeName}` : " · No store set"}
                             {item.categoryName ? ` · ${item.categoryName}` : ""}
                           </p>

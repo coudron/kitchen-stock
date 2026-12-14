@@ -26,6 +26,7 @@ Choices made without asking, which the owner was told about and may change:
 
 - A count is "current" for 12 hours (`countedRecently` in `src/db/queries.ts`, and the same interval in `markRestFullyStocked`). Older counts show as "last count" with a dashed outline and need one tap to confirm.
 - Items never counted (`on_hand` null) are not on shopping lists.
+- An item can be set to keep 0 ("not stocked right now", for out-of-season items; the owner asked for this). It stays on the stock list, greyed, and is left out of inventory screens, section progress and the home counts (`keptInStock` in `src/db/queries.ts`). Its last count is kept, so setting it back to 1 or more shows that old count as "last count" to confirm.
 - Items with no usual store appear on every store's list.
 - Finishing a trip sets carted items back to their stock level; it does not ask how many were bought.
 - AI lookup fills the form but never saves by itself; the person checks it and taps Save, and Undo restores what was there. It overwrites name, brand, size, photo and store links, sets the department only when none is chosen, and never changes the usual store or the alternates.
@@ -51,6 +52,7 @@ Ideas raised but not requested: a "running low" flag for partly used items (half
 - `src/db/schema.ts` – tables. `src/db/queries.ts` – every read. `src/app/actions.ts` – every write (server actions).
 - Pages are thin server components in `src/app`; the interactive part of each screen is one client component in `src/components/{inventory,shop,manage}`.
 - AI product lookup: `src/lib/product-lookup.ts` (the Claude call and photo choice), `src/lib/store-sites.ts` (known store websites and URL checks), `src/app/api/lookup/route.ts` (called by the item form). Store links live in `item_store_links`, one per item and store.
+- App icon: the drawing is `src/app/icon.svg` (white fridge with a check on emerald). `node scripts/make-icons.mjs` rebuilds `favicon.ico`, `apple-icon.png` and the Android icons in `public/icons` from it; `src/app/manifest.ts` lists the Android ones.
 - `src/components/ui` is shadcn/ui. `src/components/manage/editable-list.tsx` is the shared add/rename/delete/reorder list used for sections, stores, departments and aisle order. Passing it `photoAction` (sections do) adds a photo to every row.
 
 ## Conventions to keep

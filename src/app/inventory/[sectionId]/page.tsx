@@ -38,7 +38,12 @@ async function Section({ params }: Props) {
       <PageHeader title={data.section.name} backHref="/inventory" backLabel="All sections">
         {data.section.photoUrl ? <SectionPhoto name={data.section.name} photoUrl={data.section.photoUrl} /> : null}
       </PageHeader>
-      <CountList section={data.section} nextSection={data.nextSection} items={data.items} />
+      <CountList
+        section={data.section}
+        nextSection={data.nextSection}
+        items={data.items}
+        notStocked={data.notStocked}
+      />
     </>
   );
 }

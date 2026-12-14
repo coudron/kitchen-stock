@@ -73,7 +73,9 @@ async function SectionList() {
                     </div>
                     <p className="text-sm text-muted-foreground">
                       {section.itemCount === 0
-                        ? "No items yet"
+                        ? section.notStockedCount > 0
+                          ? "Nothing to count right now"
+                          : "No items yet"
                         : `${section.countedCount} of ${section.itemCount} counted`}
                     </p>
                   </div>

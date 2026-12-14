@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -54,6 +54,8 @@ export async function markRestFullyStocked(sectionId: number): Promise<ActionRes
       .where(
         and(
           eq(items.sectionId, id.parse(sectionId)),
+          // Items set to keep 0 are not on the count screen, so they are left alone.
+          gt(items.parQty, 0),
           or(isNull(items.checkedAt), lt(items.checkedAt, sql`now() - interval '12 hours'`)),
         ),
       );
@@ -121,7 +123,8 @@ const itemInput = z.object({
     .array(z.object({ storeId: id, url: z.string().trim().refine(isSafeLink, "That store link could not be used.") }))
     .max(50)
     .default([]),
-  parQty: z.number().int().min(1, "Keep at least 1 in stock.").max(99),
+  /** 0 means "not stocked right now": on the stock list, left out of inventory and shopping. */
+  parQty: z.number().int().min(0).max(99),
 });
 
 export type ItemInput = z.input<typeof itemInput>;
@@ -142,7 +145,9 @@ export async function saveItem(input: ItemInput): Promise<ActionResult<{ id: num
         const [existing] = await tx.select({ photoUrl: items.photoUrl }).from(items).where(eq(items.id, itemId));
         if (!existing) throw new z.ZodError([{ code: "custom", message: "That item no longer exists.", path: [], input }]);
         previousPhoto = existing.photoUrl;
-        await tx.update(items).set(values).where(eq(items.id, itemId));
+        // An item that is no longer stocked cannot stay in someone's cart.
+        const notStocked = values.parQty === 0 ? { cartedAt: null, cartedStoreId: null } : {};
+        await tx.update(items).set({ ...values, ...notStocked }).where(eq(items.id, itemId));
         await tx.delete(itemAltStores).where(eq(itemAltStores.itemId, itemId));
         await tx.delete(itemStoreLinks).where(eq(itemStoreLinks.itemId, itemId));
         rowId = itemId;

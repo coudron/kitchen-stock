@@ -33,10 +33,13 @@ export function CountList({
   section,
   nextSection,
   items,
+  notStocked,
 }: {
   section: { id: number; name: string };
   nextSection: { id: number; name: string } | null;
   items: InventoryItem[];
+  /** How many items in this section are set to keep 0 and so are not listed. */
+  notStocked: number;
 }) {
   const [optimisticItems, update] = useOptimistic(items, applyUpdate);
   const [, startTransition] = useTransition();
@@ -82,17 +85,36 @@ export function CountList({
     </Button>
   );
 
+  const notStockedNote =
+    notStocked === 1
+      ? "1 item here is not stocked right now, so it is not on this list."
+      : `${notStocked} items here are not stocked right now, so they are not on this list.`;
+
   if (items.length === 0) {
     return (
       <div className="space-y-3 p-4">
         <div className="rounded-xl border border-dashed p-8 text-center">
-          <p className="font-medium">Nothing is stocked in {section.name} yet</p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Add the items that should normally be kept here.
-          </p>
-          <Button asChild variant="outline" className="mt-4">
-            <Link href={`/manage/items/new?section=${section.id}`}>Add an item</Link>
-          </Button>
+          {notStocked > 0 ? (
+            <>
+              <p className="font-medium">Nothing to count in {section.name}</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {notStockedNote}
+              </p>
+              <Button asChild variant="outline" className="mt-4">
+                <Link href="/manage">Open the stock list</Link>
+              </Button>
+            </>
+          ) : (
+            <>
+              <p className="font-medium">Nothing is stocked in {section.name} yet</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Add the items that should normally be kept here.
+              </p>
+              <Button asChild variant="outline" className="mt-4">
+                <Link href={`/manage/items/new?section=${section.id}`}>Add an item</Link>
+              </Button>
+            </>
+          )}
         </div>
         {nextButton}
       </div>
@@ -134,6 +156,7 @@ export function CountList({
           </Button>
         ) : null}
         {nextButton}
+        {notStocked > 0 ? <p className="px-1 text-center text-xs text-muted-foreground">{notStockedNote}</p> : null}
       </div>
 
       <Dialog open={zoomed !== null} onOpenChange={(open) => !open && setZoomed(null)}>
