@@ -34,12 +34,14 @@ Choices made without asking, which the owner was told about and may change:
 - The lookup searches only the stores on the stock list whose names match a known website (`src/lib/store-sites.ts`: Publix, Whole Foods). Adding a chain means adding an entry there.
 - The lookup model is `claude-opus-5-5` at low effort (`MODEL` in `src/lib/product-lookup.ts`): 10 to 30 seconds per lookup. The 15 to 25 cents per lookup measured in December 2026 was for the earlier single-result lookup and has not been measured again. The owner was told a cheaper model is an option.
 - The item dialog on the stock list closes on the phone's back gesture. The "Add item" button in the header and the per-section "Add" buttons open the same dialog. The pages `/manage/items/new` and `/manage/items/[id]` still exist (inventory's empty state links to the first) and use the same form.
+- The product picker on the item form (added December 2026) searches `catalog_products`, a copy of Publix's product list. Picking a product fills the name and the Publix link, with Undo. It never touches the usual store or alternates, same as the lookup. When Publix lists a name more than once (2,612 names, usually one page per size) the picker offers it once and links nothing, because nothing in the data says which page is which size.
 - Seed data (`scripts/seed.ts`) is the owner's own examples: Fridge, Back Fridge, Freezer, Pantry; Publix, Whole Foods; soy sauce, mayonnaise, milk, iced coffee, non-fat milk, rice, ketchup.
 
 ## Status
 
 - The app is live at 135kitchen.com, deployed by Vercel from `main`, on Neon and a private Vercel Blob store. Photo upload, display and delete were tested against that store on 2026-12-13.
-- AI product lookup (added December 2026, changed to a pick list on 2026-12-14) was browser-tested with a real API key against a throwaway local database, with photos saved to `public/uploads`. All migrations through `0002` are applied to Neon. Whether Vercel has `ANTHROPIC_API_KEY` set has not been checked. Whether the Whole Foods photo fetch works from Vercel's servers is unknown; if it does not, the pick list shows no thumbnails for Whole Foods products.
+- AI product lookup (added December 2026, changed to a pick list on 2026-12-14) was browser-tested with a real API key against a throwaway local database, with photos saved to `public/uploads`. All migrations through `0003` are applied to Neon. Whether Vercel has `ANTHROPIC_API_KEY` set has not been checked. Whether the Whole Foods photo fetch works from Vercel's servers is unknown; if it does not, the pick list shows no thumbnails for Whole Foods products.
+- Product catalog (built 2026-12-14): browser-tested against a throwaway local database holding 53,590 Publix products. Migration `0003` was applied to Neon and the catalog imported there on 2026-12-14 (53,590 Publix products; a sample search used the index). The picker has not been tried on the live site. Nothing refreshes the catalog on a schedule: run `npm run catalog:import` against Neon to pick up Publix's changes.
 - Repository: https://github.com/coudron/kitchen-stock, branch `main`.
 
 ## Next features the owner asked for
@@ -47,7 +49,9 @@ Choices made without asking, which the owner was told about and may change:
 1. **AI chat during inventory**, using Anthropic through an API key (the SDK and key are already in place for the product lookup). The owner wants to talk to it while counting: it shows an item's image, and the owner (or chef) says what is and is not in stock, and it records the counts. Natural shape: a chat panel on the inventory section screen whose tools call the existing `setOnHand` logic, stepping through the section's items one at a time. Use the latest Claude models and keep the key server-side (`ANTHROPIC_API_KEY`).
 2. **Access control** (a shared PIN was the suggested simple option).
 
-Ideas raised but not requested: a "running low" flag for partly used items (half a bag of rice), manual shelf ordering of items inside a section (`items.sort_order` exists but nothing edits it yet), and count history.
+3. **Whole Foods in the product catalog.** The owner wants it later. Whole Foods publishes no product sitemap (its sitemap has 27 category pages from 2021), so it needs another route: its category pages, or the USDA Branded Foods and Open Food Facts data for 365-brand products. Adding it is a new source in `scripts/catalog-sources.ts`; the table, search and picker already work per store.
+
+Ideas raised but not requested: catalog follow-ups (pass the picked product page to the AI lookup so it reads that exact page instead of searching; a weekly scheduled import; brand and size for Publix products), a "running low" flag for partly used items (half a bag of rice), manual shelf ordering of items inside a section (`items.sort_order` exists but nothing edits it yet), and count history.
 
 ## How the code is organised
 
@@ -55,6 +59,7 @@ Ideas raised but not requested: a "running low" flag for partly used items (half
 - Pages are thin server components in `src/app`; the interactive part of each screen is one client component in `src/components/{inventory,shop,manage}`.
 - AI product lookup: `src/lib/product-lookup.ts` (the Claude calls and photo choice), `src/lib/store-sites.ts` (known store websites and URL checks), `src/app/api/lookup/route.ts` (returns the matches to pick from) and `src/app/api/lookup/photo/route.ts` (copies the picked product's photo into our storage), both called by the item form. Store links live in `item_store_links`, one per item and store.
 - Stock list: `src/components/manage/stock-browser.tsx` holds the list and the add/edit dialog; `getStockList` returns every item with all the form needs, so the dialog opens without a request. The form itself is `ItemFormFields` in `item-form.tsx`; given `onDone` it reports back instead of navigating.
+- Product catalog: `catalog_products` is keyed by `site` (a `key` in `store-sites.ts`) and the store's own product id. `scripts/catalog-sources.ts` holds one source per store and `scripts/import-catalog.ts` upserts them (`npm run catalog:import`). `searchCatalog` in `queries.ts` does the word-prefix search and `src/app/api/catalog/route.ts` serves it to the item form.
 - App icon: the drawing is `src/app/icon.svg` (white fridge with a check on emerald). `node scripts/make-icons.mjs` rebuilds `favicon.ico`, `apple-icon.png` and the Android icons in `public/icons` from it; `src/app/manifest.ts` lists the Android ones.
 - `src/components/ui` is shadcn/ui. `src/components/manage/editable-list.tsx` is the shared add/rename/delete/reorder list used for sections, stores, departments and aisle order. Passing it `photoAction` (sections do) adds a photo to every row.
 
@@ -76,6 +81,8 @@ Ideas raised but not requested: a "running low" flag for partly used items (half
 - **`db:reset` only works on localhost** by design. Never point it, or the smoke test, at Neon.
 - **The two store websites behave in opposite ways.** Claude's web fetch can read Publix product pages (that is where the Publix photo URL comes from) but is refused by Whole Foods. Our own server can read Whole Foods product pages (the photo comes from their schema.org metadata) but gets a bot challenge from Publix. `pageReader` in `store-sites.ts` records which is which. The lookup itself only searches: it reads Whole Foods pages from our server for the thumbnails in the pick list, and a Publix page is fetched by Claude only after a Publix-only product is picked (`saveProductPhoto`, about 8 seconds). So Publix-only matches have no thumbnail in the list. Publix product pages do not show the package size, so it comes from search results. Do not add calls to the stores' private search APIs.
 - **Lookup photos are copied into storage when a match is picked**, not when the item is saved. Picking several matches, or picking and not saving, leaves unused photos behind. Nothing cleans them up yet.
+- **The Publix catalog is names only.** It comes from the product addresses in Publix's sitemap, so titles have no punctuation ("Boars Head", "38 Less Sodium") and there is no brand, size or photo. 313 products have no name in their address and are skipped. The sitemap changes daily.
+- **Catalog search needs its index expression to match.** `catalogDocument` in `queries.ts` and the GIN index in `schema.ts` must be the same expression, and the import runs `ANALYZE` because without statistics Postgres scans all 54k rows (260 ms instead of 4 ms locally).
 - **Lookup output is untrusted.** Links are kept only if they are https on the store's own domain, and photos are downloaded only from the image hosts listed in `store-sites.ts`, then copied into our own storage so `isOwnPhotoUrl` still holds.
 
 ## Checking your work

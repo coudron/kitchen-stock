@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   index,
   integer,
@@ -6,6 +7,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 /** A storage area in the kitchen: Fridge, Back Fridge, Pantry... */
@@ -112,6 +114,37 @@ export const itemStoreLinks = pgTable(
     url: text("url").notNull(),
   },
   (t) => [primaryKey({ columns: [t.itemId, t.storeId] })],
+);
+
+/**
+ * A product a store sells, loaded in bulk from the store's own public product
+ * list by `npm run catalog:import`. It is reference data for the item form's
+ * product picker: nothing on the stock list points at these rows, so a store's
+ * products can be reloaded or removed at any time.
+ */
+export const catalogProducts = pgTable(
+  "catalog_products",
+  {
+    id: serial("id").primaryKey(),
+    /** The store website it came from: a `key` in `src/lib/store-sites.ts`. */
+    site: text("site").notNull(),
+    /** The store's own id for the product. */
+    externalId: text("external_id").notNull(),
+    /** The product as the store names it, usually with the brand in front. */
+    title: text("title").notNull(),
+    /** Empty when the store's list does not give it separately. */
+    brand: text("brand").notNull().default(""),
+    size: text("size").notNull().default(""),
+    /** The product's page on the store's website. */
+    url: text("url").notNull(),
+    /** When an import last found the product in the store's list. */
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("catalog_products_site_external_idx").on(t.site, t.externalId),
+    // Must stay the same expression as `catalogDocument` in queries.ts, or searches stop using it.
+    index("catalog_products_search_idx").using("gin", sql`to_tsvector('simple', ${t.title} || ' ' || ${t.brand})`),
+  ],
 );
 
 export type Section = typeof sections.$inferSelect;

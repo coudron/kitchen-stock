@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import type { CatalogMatch } from "@/db/queries";
 import { itemDetail, plural } from "@/lib/format";
 import type { LookupOption, LookupResult } from "@/lib/product-lookup";
 import { joinNames, siteForStoreName } from "@/lib/store-sites";
@@ -61,6 +62,13 @@ type Lookup = {
 };
 /** Where the picked product's photo stands: being copied into our storage, or not to be had. */
 type LookupPhoto = "idle" | "loading" | "missing";
+/** A product picked from the store's product list under the name: what it replaced, and what to say about it. */
+type CatalogPick = {
+  before: { name: string; brand: string; size: string; storeLinks: StoreLink[] };
+  headline: string;
+  details: string[];
+};
+type CatalogResponse = { ok: true; products: CatalogMatch[] } | { ok: false; error: string };
 type LookupResponse = { ok: true; data: LookupResult } | { ok: false; error: string };
 type PhotoResponse = { ok: true; photoUrl: string | null } | { ok: false; error: string };
 type Props = {
@@ -114,6 +122,10 @@ export function ItemFormFields({ item, defaultSectionId, sections, stores, categ
   const [lookingUp, setLookingUp] = useState(false);
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [lookupPhoto, setLookupPhoto] = useState<LookupPhoto>("idle");
+  // The name as it is being typed, while store products are wanted under it. Null once one is picked or focus moves on.
+  const [suggestFor, setSuggestFor] = useState<string | null>(null);
+  const [matches, setMatches] = useState<CatalogMatch[]>([]);
+  const [catalogPick, setCatalogPick] = useState<CatalogPick | null>(null);
   const lookupAbort = useRef<AbortController | null>(null);
   const photoAbort = useRef<AbortController | null>(null);
   /** Photos already copied into our storage, by option, so picking one twice does not copy it twice. */
@@ -124,10 +136,16 @@ export function ItemFormFields({ item, defaultSectionId, sections, stores, categ
   const pickedOption = lookup && lookup.picked !== null ? lookup.options[lookup.picked] : null;
 
   const otherStores = stores.filter((store) => store.id !== storeId);
-  // The store websites the AI lookup can search, going by the stores on the stock list.
-  const lookupSites = joinNames([
-    ...new Set(stores.map((store) => siteForStoreName(store.name)?.label).filter((label) => label !== undefined)),
-  ]);
+  // The store websites we know, going by the stores on the stock list. The first store wins if two share a site.
+  const knownSites = new Map<string, { label: string; store: Option }>();
+  for (const store of stores) {
+    const site = siteForStoreName(store.name);
+    if (site && !knownSites.has(site.key)) knownSites.set(site.key, { label: site.label, store });
+  }
+  const lookupSites = joinNames([...knownSites.values()].map((known) => known.label));
+  const siteKeys = [...knownSites.keys()].join(",");
+  const suggestText = suggestFor?.trim() ?? "";
+  const suggestions = suggestText.length >= 2 ? matches : [];
 
   useEffect(
     () => () => {
@@ -145,6 +163,72 @@ export function ItemFormFields({ item, defaultSectionId, sections, stores, categ
     setLookup(null);
   }
 
+  // Store products matching the name, fetched a moment after the typing pauses.
+  useEffect(() => {
+    if (suggestText.length < 2 || !siteKeys) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/catalog?${new URLSearchParams({ q: suggestText, sites: siteKeys })}`, {
+          signal: controller.signal,
+        });
+        const result = (await response.json()) as CatalogResponse;
+        if (result.ok) setMatches(result.products);
+      } catch {
+        // Suggestions are a shortcut. Without them the form works as before, so stay quiet.
+      }
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [suggestText, siteKeys]);
+
+  function pickProduct(match: CatalogMatch) {
+    const known = knownSites.get(match.site);
+    if (!known) return;
+    const { url } = match;
+    const before = { name, brand, size, storeLinks };
+    clearLookup();
+    setName(match.title.slice(0, 80));
+    if (match.brand) setBrand(match.brand);
+    if (match.size) setSize(match.size);
+    if (url) {
+      setStoreLinks((links) => [
+        ...links.filter((link) => link.storeId !== known.store.id),
+        { storeId: known.store.id, url },
+      ]);
+    }
+    const missing = joinNames([...(match.brand ? [] : ["brand"]), ...(match.size ? [] : ["size"]), "photo"]);
+    setCatalogPick({
+      before,
+      headline: `Picked from the ${known.label} product list. Check it, then save.`,
+      details: [
+        ...(url
+          ? []
+          : [`${known.label} lists ${match.count} products with this name, most likely different sizes, so no product page was linked.`]),
+        `Look up with AI can add the ${missing}.`,
+      ],
+    });
+    setSuggestFor(null);
+    setMatches([]);
+    // After a tap the name field still has focus: leaving it puts a phone's keyboard away so the
+    // form is visible. After a keyboard pick the focused row is about to disappear, so go back to the name.
+    if (document.activeElement === nameRef.current) nameRef.current?.blur();
+    else nameRef.current?.focus();
+  }
+
+  /** Puts back what the form held before a product was picked from the store's list. */
+  function undoCatalogPick() {
+    if (!catalogPick) return;
+    const { before } = catalogPick;
+    setName(before.name);
+    setBrand(before.brand);
+    setSize(before.size);
+    setStoreLinks(before.storeLinks);
+    setCatalogPick(null);
+  }
+
   async function lookUp() {
     if (name.trim().length < 2) {
       setError("Type what the item is first, then look it up.");
@@ -155,6 +239,7 @@ export function ItemFormFields({ item, defaultSectionId, sections, stores, categ
     lookupAbort.current = controller;
     setError(null);
     clearLookup();
+    setCatalogPick(null);
     setLookingUp(true);
     try {
       const response = await fetch("/api/lookup", {
@@ -330,6 +415,7 @@ export function ItemFormFields({ item, defaultSectionId, sections, stores, categ
           setParQty(1);
           setStoreLinks([]);
           clearLookup();
+          setCatalogPick(null);
           nameRef.current?.focus();
           // Back to the top of the form: of the dialog when in one, of the page otherwise.
           const dialog = formRef.current?.closest("[data-item-dialog-scroll]");
@@ -413,20 +499,56 @@ export function ItemFormFields({ item, defaultSectionId, sections, stores, categ
 
       {/* What it is */}
       <div className="space-y-4">
-        <Field label="Item name" htmlFor={`${formId}-name`}>
-          <Input
-            id={`${formId}-name`}
-            ref={nameRef}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Soy sauce"
-            autoComplete="off"
-            autoCapitalize="words"
-            enterKeyHint="next"
-            maxLength={80}
-            className="h-11"
-          />
-        </Field>
+        <div
+          className="space-y-2"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setSuggestFor(null);
+          }}
+        >
+          <Field label="Item name" htmlFor={`${formId}-name`}>
+            <Input
+              id={`${formId}-name`}
+              ref={nameRef}
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                setSuggestFor(event.target.value);
+              }}
+              placeholder="Soy sauce"
+              autoComplete="off"
+              autoCapitalize="words"
+              enterKeyHint="next"
+              maxLength={80}
+              className="h-11"
+            />
+          </Field>
+          {suggestions.length > 0 ? (
+            <ul aria-label="Matching store products" className="divide-y overflow-hidden rounded-lg border">
+              {suggestions.map((match) => {
+                const detail = [match.brand, match.size, match.count > 1 ? `${match.count} with this name` : ""]
+                  .filter(Boolean)
+                  .join(" · ");
+                return (
+                  <li key={`${match.site}|${match.title}|${match.brand}|${match.size}`}>
+                    <button
+                      type="button"
+                      // Keeps focus in the name field, so the list is still there when the tap lands.
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => pickProduct(match)}
+                      className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left text-sm outline-none hover:bg-accent/50 focus-visible:bg-accent"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-medium">{match.title}</span>
+                        {detail ? <span className="block text-xs text-muted-foreground">{detail}</span> : null}
+                      </span>
+                      <span className="shrink-0 text-xs text-muted-foreground">{knownSites.get(match.site)?.label}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </div>
 
         {lookupSites ? (
           <div className="space-y-2">
@@ -510,6 +632,20 @@ export function ItemFormFields({ item, defaultSectionId, sections, stores, categ
                     Not the right one? See all {lookup.options.length} matches
                   </Button>
                 ) : null}
+              </div>
+            ) : catalogPick ? (
+              <div role="status" className="flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="font-medium">{catalogPick.headline}</p>
+                  {catalogPick.details.map((detail) => (
+                    <p key={detail} className="text-muted-foreground">
+                      {detail}
+                    </p>
+                  ))}
+                </div>
+                <Button type="button" variant="ghost" size="sm" className="-mr-1.5 shrink-0" onClick={undoCatalogPick}>
+                  Undo
+                </Button>
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">
