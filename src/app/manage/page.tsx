@@ -1,11 +1,10 @@
-import { ChevronRight, LayoutGrid, Plus, Store } from "lucide-react";
+import { ChevronRight, LayoutGrid, Store } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { ListSkeleton } from "@/components/list-skeleton";
-import { StockBrowser } from "@/components/manage/stock-browser";
+import { AddItemButton, StockBrowser } from "@/components/manage/stock-browser";
 import { PageHeader } from "@/components/page-header";
-import { Button } from "@/components/ui/button";
 import { getStockList } from "@/db/queries";
 
 export const metadata: Metadata = { title: "Stock list" };
@@ -14,11 +13,7 @@ export default function ManagePage() {
   return (
     <>
       <PageHeader title="Stock list" backHref="/" backLabel="Home">
-        <Button asChild size="sm">
-          <Link href="/manage/items/new">
-            <Plus aria-hidden /> Add item
-          </Link>
-        </Button>
+        <AddItemButton />
       </PageHeader>
       <div className="space-y-4 p-4">
         <div className="grid grid-cols-2 gap-3">
@@ -47,6 +42,6 @@ function SetupLink({ href, icon, label }: { href: string; icon: React.ReactNode;
 }
 
 async function StockList() {
-  const { sections, items } = await getStockList();
-  return <StockBrowser sections={sections} items={items} />;
+  const { sections, stores, categories, items } = await getStockList();
+  return <StockBrowser sections={sections} stores={stores} categories={categories} items={items} />;
 }

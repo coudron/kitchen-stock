@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { BlobError, del, get, put } from "@vercel/blob";
-import { isKnownImageUrl } from "./store-sites";
+import { isKnownImageUrl, squareImageUrl } from "./store-sites";
 
 const LOCAL_DIR = path.join(process.cwd(), "public", "uploads");
 const LOCAL_PREFIX = "/uploads/";
@@ -90,7 +90,7 @@ export async function savePhotoFromUrl(url: string, signal?: AbortSignal): Promi
   if (!isKnownImageUrl(url)) return null;
   try {
     const timeout = AbortSignal.timeout(10_000);
-    const response = await fetch(sizedImageUrl(url), {
+    const response = await fetch(squareImageUrl(url, 1000), {
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: { Accept: "image/jpeg,image/png,image/webp" },
     });
@@ -105,17 +105,6 @@ export async function savePhotoFromUrl(url: string, signal?: AbortSignal): Promi
     console.error("Could not copy product photo", url, err);
     return null;
   }
-}
-
-/**
- * Amazon's image server (used by Whole Foods) hands out tall, full-size originals.
- * Ask for a 1000px square instead, padded with white so nothing is cropped in a square tile.
- */
-function sizedImageUrl(url: string) {
-  const parsed = new URL(url);
-  if (parsed.hostname !== "m.media-amazon.com") return url;
-  const match = parsed.pathname.match(/^(\/images\/I\/[A-Za-z0-9+%-]+)\.[^/]*$/);
-  return match ? `${parsed.origin}${match[1]}._SR1000,1000_.jpg` : url;
 }
 
 /** Best-effort cleanup of a photo that is no longer referenced. */
