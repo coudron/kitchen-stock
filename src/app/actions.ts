@@ -172,8 +172,12 @@ export async function saveItem(input: ItemInput): Promise<ActionResult<{ id: num
   }
 }
 
-/** Deletes an item, then sends the browser back to the stock list. */
-export async function deleteItem(itemId: number): Promise<ActionResult | void> {
+/**
+ * Deletes an item. From the item's own page this redirects to the stock list,
+ * because re-rendering the page of a deleted item would show a 404. The edit
+ * dialog on the stock list passes `stay` and closes itself instead.
+ */
+export async function deleteItem(itemId: number, options?: { stay?: boolean }): Promise<ActionResult | void> {
   try {
     const [row] = await db
       .delete(items)
@@ -184,6 +188,7 @@ export async function deleteItem(itemId: number): Promise<ActionResult | void> {
     return fail(error, "Could not delete the item.");
   }
   refresh();
+  if (options?.stay === true) return { ok: true };
   redirect("/manage");
 }
 

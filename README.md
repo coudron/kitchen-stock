@@ -4,7 +4,7 @@ A mobile-first web app for keeping the kitchen stocked. It has three parts:
 
 - **Take inventory** – pick a kitchen section (Fridge, Back Fridge, Pantry...) and tap how many of each item is there. Each section can have a photo of the place itself, so whoever is counting knows which fridge or shelf is meant. Every item shows its photo, brand, size and usual store, and offers only the sensible answers (an item you keep 2 of offers None / 1 / 2).
 - **Go shopping** – pick a store and get everything that is below its stock level, grouped by department in the order you walk that store. Tap items as they go in the cart, then finish the trip to mark them restocked.
-- **Stock list** – the standard list of what the house should have: items with photos, kitchen sections, stores, departments and each store's aisle order. Type an item's name and **Look up with AI** finds it on the Publix and Whole Foods websites and fills in the brand, size, department, product photo and a link to the product page at each store.
+- **Stock list** – the standard list of what the house should have: items with photos, kitchen sections, stores, departments and each store's aisle order. Items open in a dialog on top of the list, so the list keeps its place. Type an item's name and **Look up with AI** lists the matching products on the Publix and Whole Foods websites; tap the right one and it fills in the brand, size, department, product photo and a link to the product page at each store.
 
 Built with Next.js (App Router), [shadcn/ui](https://ui.shadcn.com), Postgres on Neon via Drizzle ORM, Vercel Blob for photos, and the Claude API for the product lookup.
 
@@ -49,7 +49,7 @@ Without a Blob token, local development saves photos to `public/uploads` instead
 | Usual store / also fine to buy at | An item appears on its usual store's list. Other stores that carry it can optionally include it with the "Also pick up items from other stores" switch. |
 | Aisle order | Each store has its own ordering of departments. Shopping lists follow it. |
 | Finishing a trip | Items checked off at that store are set back to their stock level. Unchecked items stay on the list. |
-| AI lookup | On the item form, Claude searches the websites of the stores on your list that it knows (Publix, Whole Foods), picks the matching product and fills in the form. Nothing is saved until you tap Save, and Undo puts the form back. Each lookup takes about 20 seconds and costs roughly 15 to 25 cents in API usage. |
+| AI lookup | On the item form, Claude searches the websites of the stores on your list that it knows (Publix, Whole Foods) and lists up to six products the item could be, with photos where it can get them. Tap one to fill in the form; a single match is filled in straight away. Nothing is saved until you tap Save, and Undo puts the form back. Each lookup takes 10 to 30 seconds and costs somewhere around 15 to 25 cents in API usage. |
 | Product pages | Links to the item on each store's website, found by the lookup. They show on the item form and as a link icon on that store's shopping list. |
 
 ## Project layout

@@ -288,30 +288,58 @@ export async function getStoreAisles(storeIdParam: string) {
 
 export type StockListItem = Awaited<ReturnType<typeof getStockList>>["items"][number];
 
+/**
+ * The whole stock list, with everything the item form needs for each item, so
+ * an item can be edited in a dialog on top of the list without another request.
+ */
 export async function getStockList() {
   await connection();
-  const sectionRows = await db
-    .select({ id: sections.id, name: sections.name })
-    .from(sections)
-    .orderBy(asc(sections.sortOrder), asc(sections.name));
-  const itemRows = await db
-    .select({
-      id: items.id,
-      name: items.name,
-      brand: items.brand,
-      size: items.size,
-      photoUrl: items.photoUrl,
-      parQty: items.parQty,
-      onHand: items.onHand,
-      sectionId: items.sectionId,
-      storeName: stores.name,
-      categoryName: categories.name,
-    })
-    .from(items)
-    .leftJoin(stores, eq(stores.id, items.storeId))
-    .leftJoin(categories, eq(categories.id, items.categoryId))
-    .orderBy(asc(items.sortOrder), asc(items.name));
-  return { sections: sectionRows, items: itemRows };
+  const [sectionRows, storeRows, categoryRows, itemRows, altRows, linkRows] = await Promise.all([
+    db.select({ id: sections.id, name: sections.name }).from(sections).orderBy(asc(sections.sortOrder), asc(sections.name)),
+    db.select({ id: stores.id, name: stores.name }).from(stores).orderBy(asc(stores.sortOrder), asc(stores.name)),
+    db.select({ id: categories.id, name: categories.name }).from(categories).orderBy(asc(categories.sortOrder), asc(categories.name)),
+    db
+      .select({
+        id: items.id,
+        name: items.name,
+        brand: items.brand,
+        size: items.size,
+        notes: items.notes,
+        photoUrl: items.photoUrl,
+        parQty: items.parQty,
+        sectionId: items.sectionId,
+        categoryId: items.categoryId,
+        storeId: items.storeId,
+      })
+      .from(items)
+      .orderBy(asc(items.sortOrder), asc(items.name)),
+    db.select({ itemId: itemAltStores.itemId, storeId: itemAltStores.storeId }).from(itemAltStores),
+    db
+      .select({ itemId: itemStoreLinks.itemId, storeId: itemStoreLinks.storeId, url: itemStoreLinks.url })
+      .from(itemStoreLinks),
+  ]);
+
+  const storeNames = new Map(storeRows.map((store) => [store.id, store.name]));
+  const categoryNames = new Map(categoryRows.map((category) => [category.id, category.name]));
+  const alts = new Map<number, number[]>();
+  for (const row of altRows) alts.set(row.itemId, [...(alts.get(row.itemId) ?? []), row.storeId]);
+  const links = new Map<number, { storeId: number; url: string }[]>();
+  for (const row of linkRows) {
+    links.set(row.itemId, [...(links.get(row.itemId) ?? []), { storeId: row.storeId, url: row.url }]);
+  }
+
+  return {
+    sections: sectionRows,
+    stores: storeRows,
+    categories: categoryRows,
+    items: itemRows.map((item) => ({
+      ...item,
+      storeName: item.storeId === null ? null : (storeNames.get(item.storeId) ?? null),
+      categoryName: item.categoryId === null ? null : (categoryNames.get(item.categoryId) ?? null),
+      altStoreIds: alts.get(item.id) ?? [],
+      storeLinks: links.get(item.id) ?? [],
+    })),
+  };
 }
 
 /** Everything the item form needs: the pick lists, plus the item when editing. */

@@ -12,6 +12,12 @@ export type StoreSite = {
   domain: string;
   /** Hosts that serve this site's product photos. */
   imageHosts: string[];
+  /**
+   * Who can read this site's product pages to find the product photo: our own
+   * server ("server", from the page's schema.org metadata) or only Claude's web
+   * fetch ("claude"). Each site refuses the other.
+   */
+  pageReader: "server" | "claude";
   /** A sentence for the AI about how this site behaves. */
   hint: string;
 };
@@ -23,8 +29,9 @@ export const STORE_SITES: StoreSite[] = [
     match: /publix/i,
     domain: "publix.com",
     imageHosts: ["images.publixcdn.com"],
+    pageReader: "claude",
     hint:
-      "Product pages look like https://www.publix.com/pd/<name>/<id>. They can be fetched and show the product photo. Ignore delivery.publix.com pages except as a hint for the package size.",
+      "Product pages look like https://www.publix.com/pd/<name>/<id>. They do not show the package size. Ignore delivery.publix.com pages except as a hint for the package size.",
   },
   {
     key: "wholefoods",
@@ -32,8 +39,9 @@ export const STORE_SITES: StoreSite[] = [
     match: /whole\s*foods/i,
     domain: "wholefoodsmarket.com",
     imageHosts: ["m.media-amazon.com"],
+    pageReader: "server",
     hint:
-      "Product pages look like https://www.wholefoodsmarket.com/grocery/product/<name>-<id>. They usually cannot be fetched: rely on the search results and do not retry.",
+      "Product pages look like https://www.wholefoodsmarket.com/grocery/product/<name>-<id>. Rely on the search results.",
   },
 ];
 
@@ -60,6 +68,23 @@ export function isOnSite(url: string, site: StoreSite): boolean {
 export function isKnownImageUrl(url: string): boolean {
   const host = parseHttps(url)?.hostname.toLowerCase();
   return !!host && STORE_SITES.some((site) => site.imageHosts.includes(host));
+}
+
+/** The known store website a URL belongs to, or null. */
+export function siteForUrl(url: string): StoreSite | null {
+  return STORE_SITES.find((site) => isOnSite(url, site)) ?? null;
+}
+
+/**
+ * Amazon's image server (used by Whole Foods) hands out tall, full-size originals.
+ * Ask for a square of the given size instead, padded with white so nothing is cropped
+ * in a square tile. Other hosts' URLs are returned as they are.
+ */
+export function squareImageUrl(url: string, pixels: number): string {
+  const parsed = parseHttps(url);
+  if (parsed?.hostname !== "m.media-amazon.com") return url;
+  const match = parsed.pathname.match(/^(\/images\/I\/[A-Za-z0-9+%-]+)\.[^/]*$/);
+  return match ? `${parsed.origin}${match[1]}._SR${pixels},${pixels}_.jpg` : url;
 }
 
 /** Store links are shown as tappable links, so only plain https URLs are ever accepted. */

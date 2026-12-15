@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getItemFormData } from "@/db/queries";
 import { LookupError, lookupProduct } from "@/lib/product-lookup";
 
-// A lookup searches two store websites and usually takes 15 to 40 seconds.
+// A lookup searches the store websites and usually takes 20 to 40 seconds.
 export const maxDuration = 120;
 
 const lookupInput = z.object({
@@ -13,7 +13,7 @@ const lookupInput = z.object({
   storeId: z.number().int().positive().nullable().default(null),
 });
 
-/** Finds an item on the household's store websites and returns values for the item form. */
+/** Lists the products on the household's store websites that an item could be, for the item form. */
 export async function POST(request: Request) {
   const input = lookupInput.safeParse(await request.json().catch(() => null));
   if (!input.success) {
