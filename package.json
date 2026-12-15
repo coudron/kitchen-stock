@@ -13,6 +13,7 @@
     "db:setup": "drizzle-kit migrate && tsx scripts/seed.ts",
     "db:studio": "drizzle-kit studio",
     "db:reset": "tsx scripts/reset-local.ts && tsx scripts/seed.ts",
+    "catalog:import": "tsx scripts/import-catalog.ts",
     "test:e2e": "node e2e/smoke.cjs"
   },
   "dependencies": {

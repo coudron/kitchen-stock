@@ -1,8 +1,17 @@
-import { and, asc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { connection } from "next/server";
 import { db } from "./index";
-import { categories, itemAltStores, items, itemStoreLinks, sections, storeCategories, stores } from "./schema";
+import {
+  catalogProducts,
+  categories,
+  itemAltStores,
+  items,
+  itemStoreLinks,
+  sections,
+  storeCategories,
+  stores,
+} from "./schema";
 
 /**
  * An item counts as "counted" for the current inventory round if someone
@@ -357,3 +366,43 @@ export async function getItemFormData(itemIdParam?: string) {
     },
   };
 }
+
+/* ---------------------------- Product catalog --------------------------- */
+
+/** The text a catalog search looks through. The same expression as the search index in schema.ts. */
+const catalogDocument = sql`to_tsvector('simple', ${catalogProducts.title} || ' ' || ${catalogProducts.brand})`;
+
+/**
+ * Products from the given store websites that contain every word typed. The
+ * last word may be unfinished ("kikk soy" finds Kikkoman Soy Sauce). Shorter
+ * titles come first: they are usually the plain product, not a variety of it.
+ *
+ * A store often lists one product several times, once per package size, under
+ * the same title. Those come back as one match with `count` above 1 and no
+ * `url`, because nothing here says which page is which size.
+ */
+export async function searchCatalog(text: string, siteKeys: string[], limit = 8) {
+  await connection();
+  // The store lists drop apostrophes ("Boars Head"), so do the same before splitting into words.
+  const words = text.toLowerCase().replace(/['’]/g, "").match(/[a-z0-9]+/g)?.slice(0, 8) ?? [];
+  if (words.length === 0 || siteKeys.length === 0) return [];
+  const query = words.map((word) => `${word}:*`).join(" & ");
+
+  const rows = await db
+    .select({
+      site: catalogProducts.site,
+      title: catalogProducts.title,
+      brand: catalogProducts.brand,
+      size: catalogProducts.size,
+      count: sql<number>`count(*)::int`,
+      url: sql<string>`min(${catalogProducts.url})`,
+    })
+    .from(catalogProducts)
+    .where(and(inArray(catalogProducts.site, siteKeys), sql`${catalogDocument} @@ to_tsquery('simple', ${query})`))
+    .groupBy(catalogProducts.site, catalogProducts.title, catalogProducts.brand, catalogProducts.size)
+    .orderBy(sql`char_length(${catalogProducts.title})`, asc(catalogProducts.title), asc(catalogProducts.site))
+    .limit(limit);
+  return rows.map((row) => ({ ...row, url: row.count === 1 ? row.url : null }));
+}
+
+export type CatalogMatch = Awaited<ReturnType<typeof searchCatalog>>[number];
