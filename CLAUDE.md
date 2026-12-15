@@ -40,8 +40,8 @@ Choices made without asking, which the owner was told about and may change:
 ## Status
 
 - The app is live at 135kitchen.com, deployed by Vercel from `main`, on Neon and a private Vercel Blob store. Photo upload, display and delete were tested against that store on 2026-12-13.
-- AI product lookup (added December 2026, changed to a pick list on 2026-12-14) was browser-tested with a real API key against a throwaway local database, with photos saved to `public/uploads`. All migrations through `0002` are applied to Neon. Whether Vercel has `ANTHROPIC_API_KEY` set has not been checked. Whether the Whole Foods photo fetch works from Vercel's servers is unknown; if it does not, the pick list shows no thumbnails for Whole Foods products.
-- Product catalog (built 2026-12-14): browser-tested against a throwaway local database holding 53,590 Publix products. Migration `0003` is **not** applied to Neon yet and the catalog has not been imported there; both need the owner's go-ahead. Until then `/api/catalog` fails quietly and the form shows no suggestions.
+- AI product lookup (added December 2026, changed to a pick list on 2026-12-14) was browser-tested with a real API key against a throwaway local database, with photos saved to `public/uploads`. All migrations through `0003` are applied to Neon. Whether Vercel has `ANTHROPIC_API_KEY` set has not been checked. Whether the Whole Foods photo fetch works from Vercel's servers is unknown; if it does not, the pick list shows no thumbnails for Whole Foods products.
+- Product catalog (built 2026-12-14): browser-tested against a throwaway local database holding 53,590 Publix products. Migration `0003` was applied to Neon and the catalog imported there on 2026-12-14 (53,590 Publix products; a sample search used the index). The picker has not been tried on the live site. Nothing refreshes the catalog on a schedule: run `npm run catalog:import` against Neon to pick up Publix's changes.
 - Repository: https://github.com/coudron/kitchen-stock, branch `main`.
 
 ## Next features the owner asked for
