@@ -4,8 +4,9 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { PageHeader } from "@/components/page-header";
+import { AddOneOffButton, OneOffList } from "@/components/shop/one-off-items";
 import { Button } from "@/components/ui/button";
-import { getStoresWithNeeds } from "@/db/queries";
+import { getOneOffItems, getStoresWithNeeds } from "@/db/queries";
 import { plural } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Go shopping" };
@@ -21,8 +22,35 @@ export default function ShopPage() {
         <Suspense fallback={<ListSkeleton rows={2} className="h-24" />}>
           <StoreList />
         </Suspense>
+        <Suspense fallback={<ListSkeleton rows={1} className="h-24" />}>
+          <OneOffSection />
+        </Suspense>
       </div>
     </>
+  );
+}
+
+/** Things to buy once, such as the ingredients for a recipe. */
+async function OneOffSection() {
+  const { items, stores, categories } = await getOneOffItems();
+
+  return (
+    <section aria-label="One-off items" className="space-y-3 pt-2">
+      <h2 className="px-1 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+        One-off items
+        {items.length > 0 ? (
+          <span className="ml-2 text-xs font-normal normal-case">{plural(items.length, "item")}</span>
+        ) : null}
+      </h2>
+      {items.length > 0 ? (
+        <OneOffList items={items} stores={stores} categories={categories} />
+      ) : (
+        <p className="px-1 text-sm text-muted-foreground">
+          Making a recipe? Add what you need and it joins the shopping list, just this once.
+        </p>
+      )}
+      <AddOneOffButton stores={stores} storeId={null} label="Add one-off items" variant="outline" className="h-11 w-full" />
+    </section>
   );
 }
 

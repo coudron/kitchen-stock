@@ -117,6 +117,24 @@ export const itemStoreLinks = pgTable(
 );
 
 /**
+ * Something to buy once, such as an ingredient for a recipe. It is not on the
+ * stock list and has no count: it goes on the shopping list when it is added
+ * and is deleted once the trip it was bought on is finished.
+ */
+export const oneOffItems = pgTable("one_off_items", {
+  id: serial("id").primaryKey(),
+  /** As it was typed, amount included: "2 cans coconut milk". */
+  name: text("name").notNull(),
+  categoryId: integer("category_id").references(() => categories.id, { onDelete: "set null" }),
+  /** Where to buy it. Null = any store, so it shows on every store's list. */
+  storeId: integer("store_id").references(() => stores.id, { onDelete: "set null" }),
+  /** Set while it is sitting in a shopping cart. */
+  cartedAt: timestamp("carted_at", { withTimezone: true }),
+  cartedStoreId: integer("carted_store_id").references(() => stores.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
  * A product a store sells, loaded in bulk from the store's own public product
  * list by `npm run catalog:import`. It is reference data for the item form's
  * product picker: nothing on the stock list points at these rows, so a store's

@@ -4,8 +4,9 @@ import { Check, ExternalLink, PartyPopper } from "lucide-react";
 import Link from "next/link";
 import { useId, useOptimistic, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { finishTrip, setCarted } from "@/app/actions";
+import { finishTrip, setCarted, setOneOffCarted } from "@/app/actions";
 import { ItemPhoto } from "@/components/item-photo";
+import { EditOneOffButton } from "@/components/shop/one-off-items";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,11 +27,13 @@ import { itemDetail, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type Store = { id: number; name: string };
-type Toggle = { id: number; carted: boolean; store: Store };
+type Option = { id: number; name: string };
+type Toggle = { item: ShoppingItem; carted: boolean; store: Store };
 
 function applyToggle(items: ShoppingItem[], toggle: Toggle): ShoppingItem[] {
   return items.map((item) =>
-    item.id === toggle.id
+    // Stock items and one-off items are numbered separately.
+    item.id === toggle.item.id && item.kind === toggle.item.kind
       ? {
           ...item,
           carted: toggle.carted,
@@ -43,7 +46,17 @@ function applyToggle(items: ShoppingItem[], toggle: Toggle): ShoppingItem[] {
 
 const SAVE_ERROR = "Could not save. Check your connection and try again.";
 
-export function ShoppingList({ store, items }: { store: Store; items: ShoppingItem[] }) {
+export function ShoppingList({
+  store,
+  items,
+  stores,
+  categories,
+}: {
+  store: Store;
+  items: ShoppingItem[];
+  stores: Option[];
+  categories: Option[];
+}) {
   const [optimisticItems, toggle] = useOptimistic(items, applyToggle);
   const [, startTransition] = useTransition();
   const [finishing, startFinishing] = useTransition();
@@ -55,7 +68,10 @@ export function ShoppingList({ store, items }: { store: Store; items: ShoppingIt
   const visible = optimisticItems.filter(
     (item) => !item.alternate || showAlternates || (item.carted && item.cartedStoreId === store.id),
   );
-  const cartedHere = optimisticItems.filter((item) => item.carted && item.cartedStoreId === store.id).length;
+  const inThisCart = optimisticItems.filter((item) => item.carted && item.cartedStoreId === store.id);
+  const cartedHere = inThisCart.length;
+  const cartedOneOffs = inThisCart.filter((item) => item.kind === "oneOff").length;
+  const cartedStock = cartedHere - cartedOneOffs;
   const doneCount = visible.filter((item) => item.carted).length;
 
   // Items arrive sorted in this store's aisle order, so grouping keeps that order.
@@ -69,9 +85,10 @@ export function ShoppingList({ store, items }: { store: Store; items: ShoppingIt
 
   function setInCart(item: ShoppingItem, carted: boolean) {
     startTransition(async () => {
-      toggle({ id: item.id, carted, store });
+      toggle({ item, carted, store });
       try {
-        const result = await setCarted(item.id, store.id, carted);
+        const save = item.kind === "oneOff" ? setOneOffCarted : setCarted;
+        const result = await save(item.id, store.id, carted);
         if (!result.ok) toast.error(result.error);
       } catch {
         toast.error(SAVE_ERROR);
@@ -83,8 +100,17 @@ export function ShoppingList({ store, items }: { store: Store; items: ShoppingIt
     startFinishing(async () => {
       try {
         const result = await finishTrip(store.id);
-        if (result.ok) toast.success(`${plural(result.data.restocked, "item")} marked as restocked.`);
-        else toast.error(result.error);
+        if (!result.ok) {
+          toast.error(result.error);
+          return;
+        }
+        const { restocked, oneOffs } = result.data;
+        toast.success(
+          [
+            ...(restocked > 0 || oneOffs === 0 ? [`${plural(restocked, "item")} marked as restocked.`] : []),
+            ...(oneOffs > 0 ? [`${plural(oneOffs, "one-off item")} bought.`] : []),
+          ].join(" "),
+        );
       } catch {
         toast.error(SAVE_ERROR);
       }
@@ -126,7 +152,7 @@ export function ShoppingList({ store, items }: { store: Store; items: ShoppingIt
             <PartyPopper className="mx-auto size-8 text-muted-foreground" aria-hidden />
             <p className="mt-3 font-medium">Nothing needed from {store.name}</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Items show up here once an inventory count finds them running low.
+              Items show up here once an inventory count finds them running low, or when you add one-off items.
             </p>
             <Button asChild variant="outline" className="mt-4">
               <Link href="/inventory">Take inventory</Link>
@@ -144,7 +170,21 @@ export function ShoppingList({ store, items }: { store: Store; items: ShoppingIt
             </h2>
             <ul className="divide-y overflow-hidden rounded-xl border bg-card">
               {group.items.map((item) => (
-                <ShoppingRow key={item.id} item={item} store={store} onToggle={setInCart} />
+                <ShoppingRow
+                  key={`${item.kind}-${item.id}`}
+                  item={item}
+                  store={store}
+                  onToggle={setInCart}
+                  action={
+                    item.kind === "oneOff" ? (
+                      <EditOneOffButton
+                        item={{ id: item.id, name: item.name, storeId: item.usualStoreId, categoryId: item.categoryId }}
+                        stores={stores}
+                        categories={categories}
+                      />
+                    ) : null
+                  }
+                />
               ))}
             </ul>
           </section>
@@ -156,15 +196,22 @@ export function ShoppingList({ store, items }: { store: Store; items: ShoppingIt
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button size="lg" className="h-12 w-full text-base" disabled={finishing}>
-                {finishing ? "Saving…" : `Done shopping · restock ${plural(cartedHere, "item")}`}
+                {finishing
+                  ? "Saving…"
+                  : `Done shopping · ${cartedOneOffs > 0 ? "" : "restock "}${plural(cartedHere, "item")}`}
               </Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>Finish this trip?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  The {plural(cartedHere, "item")} in your cart will be marked as fully stocked and leave the
-                  shopping list. Anything you could not find stays on the list.
+                  {cartedStock > 0
+                    ? `The ${plural(cartedStock, "item")} in your cart will be marked as fully stocked and leave the shopping list. `
+                    : ""}
+                  {cartedOneOffs > 0
+                    ? `The ${plural(cartedOneOffs, "one-off item")} you bought will be taken off the list for good. `
+                    : ""}
+                  Anything you could not find stays on the list.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -185,10 +232,13 @@ function ShoppingRow({
   item,
   store,
   onToggle,
+  action,
 }: {
   item: ShoppingItem;
   store: Store;
   onToggle: (item: ShoppingItem, carted: boolean) => void;
+  /** An extra button at the end of the row. */
+  action: React.ReactNode;
 }) {
   const detail = itemDetail(item.brand, item.size);
   const elsewhere = item.carted && item.cartedStoreId !== store.id;
@@ -211,28 +261,34 @@ function ShoppingRow({
         >
           {item.carted ? <Check className="size-4" strokeWidth={3} /> : null}
         </span>
-        <ItemPhoto src={item.photoUrl} alt="" className={cn("size-14", item.carted && "opacity-50")} sizes="112px" />
+        {item.kind === "stock" ? (
+          <ItemPhoto src={item.photoUrl} alt="" className={cn("size-14", item.carted && "opacity-50")} sizes="112px" />
+        ) : null}
         <span className={cn("min-w-0 flex-1", item.carted && "text-muted-foreground")}>
-          <span className={cn("block leading-snug font-semibold", item.carted && "font-medium line-through")}>
+          <span className={cn("block leading-snug font-semibold wrap-anywhere", item.carted && "font-medium line-through")}>
             {item.name}
           </span>
           {detail ? <span className="block text-sm text-muted-foreground">{detail}</span> : null}
           {elsewhere ? (
             <span className="block text-xs text-muted-foreground">In the cart at {item.cartedStoreName}</span>
+          ) : item.kind === "oneOff" ? (
+            <span className="block text-xs text-muted-foreground">One-off item</span>
           ) : item.alternate ? (
             <span className="block text-xs text-muted-foreground">Usually from {item.usualStoreName}</span>
           ) : null}
           {item.notes ? <span className="block text-xs text-muted-foreground">{item.notes}</span> : null}
         </span>
-        <span
-          className={cn(
-            "flex h-8 min-w-10 shrink-0 items-center justify-center rounded-md bg-secondary px-2 text-base font-semibold tabular-nums",
-            item.carted && "text-muted-foreground",
-          )}
-          aria-label={`Quantity ${item.needQty}`}
-        >
-          ×{item.needQty}
-        </span>
+        {item.needQty !== null ? (
+          <span
+            className={cn(
+              "flex h-8 min-w-10 shrink-0 items-center justify-center rounded-md bg-secondary px-2 text-base font-semibold tabular-nums",
+              item.carted && "text-muted-foreground",
+            )}
+            aria-label={`Quantity ${item.needQty}`}
+          >
+            ×{item.needQty}
+          </span>
+        ) : null}
       </button>
       {item.productUrl ? (
         <a
@@ -245,6 +301,7 @@ function ShoppingRow({
           <ExternalLink className="size-4" aria-hidden />
         </a>
       ) : null}
+      {action}
     </li>
   );
 }

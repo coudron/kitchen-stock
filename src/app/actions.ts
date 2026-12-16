@@ -5,7 +5,17 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db";
-import { categories, itemAltStores, items, itemStoreLinks, sections, storeCategories, stores } from "@/db/schema";
+import {
+  categories,
+  itemAltStores,
+  items,
+  itemStoreLinks,
+  oneOffItems,
+  sections,
+  storeCategories,
+  stores,
+} from "@/db/schema";
+import { guessDepartment, ONE_OFF_MAX_LENGTH, splitLines } from "@/lib/one-off";
 import { deletePhoto, isOwnPhotoUrl } from "@/lib/photos";
 import { isSafeLink } from "@/lib/store-sites";
 
@@ -85,21 +95,105 @@ export async function setCarted(itemId: number, storeId: number, carted: boolean
   }
 }
 
-/** Everything checked off at this store goes back to fully stocked. */
-export async function finishTrip(storeId: number): Promise<ActionResult<{ restocked: number }>> {
+/**
+ * Everything checked off at this store is bought: stock items go back to fully
+ * stocked, and one-off items have done their job and are deleted.
+ */
+export async function finishTrip(storeId: number): Promise<ActionResult<{ restocked: number; oneOffs: number }>> {
   try {
-    const rows = await db
-      .update(items)
-      .set({
-        onHand: sql`greatest(${items.parQty}, coalesce(${items.onHand}, 0))`,
-        checkedAt: new Date(),
-        cartedAt: null,
-        cartedStoreId: null,
-      })
-      .where(and(eq(items.cartedStoreId, id.parse(storeId)), isNotNull(items.cartedAt)))
-      .returning({ id: items.id });
+    const parsedStore = id.parse(storeId);
+    const data = await db.transaction(async (tx) => {
+      const restocked = await tx
+        .update(items)
+        .set({
+          onHand: sql`greatest(${items.parQty}, coalesce(${items.onHand}, 0))`,
+          checkedAt: new Date(),
+          cartedAt: null,
+          cartedStoreId: null,
+        })
+        .where(and(eq(items.cartedStoreId, parsedStore), isNotNull(items.cartedAt)))
+        .returning({ id: items.id });
+      const oneOffs = await tx
+        .delete(oneOffItems)
+        .where(and(eq(oneOffItems.cartedStoreId, parsedStore), isNotNull(oneOffItems.cartedAt)))
+        .returning({ id: oneOffItems.id });
+      return { restocked: restocked.length, oneOffs: oneOffs.length };
+    });
     refresh();
-    return { ok: true, data: { restocked: rows.length } };
+    return { ok: true, data };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/* --------------------------- One-off items ----------------------------- */
+
+const oneOffName = z
+  .string()
+  .trim()
+  .min(1, "Type what you need.")
+  .max(ONE_OFF_MAX_LENGTH, `Keep each item under ${ONE_OFF_MAX_LENGTH} characters.`);
+
+/** Adds one item per line of text, such as the ingredients of a recipe. */
+export async function addOneOffItems(text: string, storeId: number | null): Promise<ActionResult<{ added: number }>> {
+  try {
+    const names = z
+      .array(oneOffName)
+      .min(1, "Type what you need.")
+      .max(100, "That is more than 100 items. Add them in smaller batches.")
+      .parse(splitLines(z.string().max(20_000, "That is too much text.").parse(text)));
+    const store = id.nullable().parse(storeId);
+    const stock = await db.select({ name: items.name, categoryId: items.categoryId }).from(items);
+    await db
+      .insert(oneOffItems)
+      .values(names.map((line) => ({ name: line, storeId: store, categoryId: guessDepartment(line, stock) })));
+    refresh();
+    return { ok: true, data: { added: names.length } };
+  } catch (error) {
+    return fail(error, "Could not add that. Please try again.");
+  }
+}
+
+const oneOffInput = z.object({ id, name: oneOffName, storeId: id.nullable(), categoryId: id.nullable() });
+
+export async function saveOneOffItem(input: z.input<typeof oneOffInput>): Promise<ActionResult> {
+  try {
+    const { id: itemId, ...values } = oneOffInput.parse(input);
+    const rows = await db
+      .update(oneOffItems)
+      .set(values)
+      .where(eq(oneOffItems.id, itemId))
+      .returning({ id: oneOffItems.id });
+    refresh();
+    if (rows.length === 0) return { ok: false, error: "That item is no longer on the list." };
+    return { ok: true };
+  } catch (error) {
+    return fail(error, "Could not save that. Please try again.");
+  }
+}
+
+export async function deleteOneOffItem(itemId: number): Promise<ActionResult> {
+  try {
+    await db.delete(oneOffItems).where(eq(oneOffItems.id, id.parse(itemId)));
+    refresh();
+    return { ok: true };
+  } catch (error) {
+    return fail(error, "Could not remove that. Please try again.");
+  }
+}
+
+export async function setOneOffCarted(itemId: number, storeId: number, carted: boolean): Promise<ActionResult> {
+  try {
+    await db
+      .update(oneOffItems)
+      .set(
+        carted
+          ? { cartedAt: new Date(), cartedStoreId: id.parse(storeId) }
+          : { cartedAt: null, cartedStoreId: null },
+      )
+      .where(eq(oneOffItems.id, id.parse(itemId)));
+    refresh();
+    return { ok: true };
   } catch (error) {
     return fail(error);
   }
