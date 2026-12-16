@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, TriangleAlert } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -6,8 +6,9 @@ import { ListSkeleton } from "@/components/list-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { AddOneOffButton, OneOffList } from "@/components/shop/one-off-items";
 import { Button } from "@/components/ui/button";
-import { getOneOffItems, getStoresWithNeeds } from "@/db/queries";
-import { plural } from "@/lib/format";
+import { getInventoryStatus, getOneOffItems, getStoresWithNeeds } from "@/db/queries";
+import { hoursAgo, plural } from "@/lib/format";
+import { joinNames } from "@/lib/store-sites";
 
 export const metadata: Metadata = { title: "Go shopping" };
 
@@ -55,7 +56,7 @@ async function OneOffSection() {
 }
 
 async function StoreList() {
-  const { stores, unassigned } = await getStoresWithNeeds();
+  const [{ stores, unassigned }, inventory] = await Promise.all([getStoresWithNeeds(), getInventoryStatus()]);
 
   if (stores.length === 0) {
     return (
@@ -70,37 +71,79 @@ async function StoreList() {
   }
 
   return (
-    <ul className="space-y-3">
-      {stores.map((store) => {
-        const total = store.needCount + unassigned;
-        return (
-          <li key={store.id}>
-            <Link
-              href={`/shop/${store.id}`}
-              className="flex items-center gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-accent/50 active:bg-accent"
-            >
-              <div className="min-w-0 flex-1">
-                <h2 className="truncate text-lg font-semibold">{store.name}</h2>
-                <p className="text-sm text-muted-foreground">
-                  {total === 0 ? "Nothing needed" : `${plural(total, "item")} to buy`}
-                  {store.cartedCount > 0 ? ` · ${store.cartedCount} in cart` : ""}
-                </p>
-                {store.alternateCount > 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    Plus {store.alternateCount} usually bought elsewhere that this store also carries
+    <div className="space-y-4">
+      <InventoryWarning status={inventory} />
+      <ul className="space-y-3">
+        {stores.map((store) => {
+          const total = store.needCount + unassigned;
+          return (
+            <li key={store.id}>
+              <Link
+                href={`/shop/${store.id}`}
+                className="flex items-center gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-accent/50 active:bg-accent"
+              >
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate text-lg font-semibold">{store.name}</h2>
+                  <p className="text-sm text-muted-foreground">
+                    {total === 0 ? "Nothing needed" : `${plural(total, "item")} to buy`}
+                    {store.cartedCount > 0 ? ` · ${store.cartedCount} in cart` : ""}
                   </p>
+                  {store.alternateCount > 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      Plus {store.alternateCount} usually bought elsewhere that this store also carries
+                    </p>
+                  ) : null}
+                </div>
+                {total > 0 ? (
+                  <span className="flex h-8 min-w-8 items-center justify-center rounded-full bg-primary px-2 text-sm font-semibold text-primary-foreground tabular-nums">
+                    {total}
+                  </span>
                 ) : null}
-              </div>
-              {total > 0 ? (
-                <span className="flex h-8 min-w-8 items-center justify-center rounded-full bg-primary px-2 text-sm font-semibold text-primary-foreground tabular-nums">
-                  {total}
-                </span>
-              ) : null}
-              <ChevronRight className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
+                <ChevronRight className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Shopping lists come from the counts, so say so when the counts are out of
+ * date or incomplete. It only warns: shopping still works.
+ */
+function InventoryWarning({ status }: { status: Awaited<ReturnType<typeof getInventoryStatus>> }) {
+  const { total, counted, unfinished, hoursSinceCount } = status;
+  if (counted === total) return null;
+
+  const started = counted > 0;
+  const named = unfinished.length > 4 ? [...unfinished.slice(0, 3), `${unfinished.length - 3} more`] : unfinished;
+
+  return (
+    <section
+      aria-labelledby="inventory-warning"
+      className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950"
+    >
+      <div className="flex gap-3">
+        <TriangleAlert className="mt-0.5 size-5 shrink-0 text-amber-600" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <h2 id="inventory-warning" className="leading-snug font-semibold">
+            {started ? "Inventory is not finished" : "Inventory needs to be taken"}
+          </h2>
+          <p className="mt-1 text-sm">
+            {started
+              ? `${counted} of ${plural(total, "item")} counted. Still to count: ${joinNames(named)}.`
+              : hoursSinceCount === null
+                ? "Nothing has been counted yet."
+                : `The last count was ${hoursAgo(hoursSinceCount)}.`}{" "}
+            These lists may be missing things you need.
+          </p>
+        </div>
+      </div>
+      <Button asChild variant="outline" className="mt-3 h-11 w-full border-amber-300 bg-white">
+        <Link href="/inventory">{started ? "Finish inventory" : "Take inventory"}</Link>
+      </Button>
+    </section>
   );
 }

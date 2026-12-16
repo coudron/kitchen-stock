@@ -47,6 +47,7 @@ Without a Blob token, local development saves photos to `public/uploads` instead
 | On hand (`on_hand`) | How many were there at the last count. Empty means never counted. |
 | Needs buying | `on_hand < par_qty`. The quantity to buy is the difference. |
 | Counted | The count was confirmed in the last 12 hours. Older counts are shown as "last count" and can be confirmed with one tap. |
+| Inventory warning | The Shop page says so when the counts behind its lists are not current: no item counted in the last 12 hours, or only some of them. It never blocks shopping. |
 | Usual store / also fine to buy at | An item appears on its usual store's list. Other stores that carry it can optionally include it with the "Also pick up items from other stores" switch. |
 | Aisle order | Each store has its own ordering of departments. Shopping lists follow it. |
 | One-off items | Things to buy once (`one_off_items`), added on the Shop page or on a store's list. Each is for one store or for any store. The department is taken from a stock item with the same name when there is one and can be changed by tapping the item; without one it comes last, under Other. |
