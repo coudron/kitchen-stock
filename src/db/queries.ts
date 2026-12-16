@@ -69,6 +69,30 @@ export async function getSectionsWithProgress() {
     .orderBy(asc(sections.sortOrder), asc(sections.name));
 }
 
+/**
+ * How far along the current inventory round is. Goes by the same counts as the
+ * inventory page, so a warning based on this always agrees with that page.
+ */
+export async function getInventoryStatus() {
+  const [sectionRows, [age]] = await Promise.all([
+    getSectionsWithProgress(),
+    db
+      .select({
+        hours: sql<number | null>`floor(extract(epoch from now() - max(${items.checkedAt})) / 3600)::int`,
+      })
+      .from(items)
+      .where(keptInStock),
+  ]);
+  return {
+    total: sectionRows.reduce((sum, section) => sum + section.itemCount, 0),
+    counted: sectionRows.reduce((sum, section) => sum + section.countedCount, 0),
+    /** Sections with something still to count, in the order they are walked. */
+    unfinished: sectionRows.filter((section) => section.countedCount < section.itemCount).map((section) => section.name),
+    /** Whole hours since any count was last saved. Null when nothing was ever counted. */
+    hoursSinceCount: age.hours,
+  };
+}
+
 export type InventoryItem = Awaited<ReturnType<typeof getInventorySection>> extends infer R
   ? R extends { items: (infer I)[] }
     ? I

@@ -27,6 +27,7 @@ Choices made without asking, which the owner was told about and may change:
 
 - A count is "current" for 12 hours (`countedRecently` in `src/db/queries.ts`, and the same interval in `markRestFullyStocked`). Older counts show as "last count" with a dashed outline and need one tap to confirm.
 - Items never counted (`on_hand` null) are not on shopping lists.
+- The Shop page warns when inventory has not been taken (the owner asked for this). It uses the same 12-hour rule as the inventory page, through `getInventoryStatus`, so the two always agree. So shopping the morning after an evening count shows the warning, with how long ago the last count was. Finishing a trip counts the items bought, so afterwards it can read "2 of 70 items counted".
 - An item can be set to keep 0 ("not stocked right now", for out-of-season items; the owner asked for this). It stays on the stock list, greyed, and is left out of inventory screens, section progress and the home counts (`keptInStock` in `src/db/queries.ts`). Its last count is kept, so setting it back to 1 or more shows that old count as "last count" to confirm.
 - Items with no usual store appear on every store's list.
 - Finishing a trip sets carted items back to their stock level; it does not ask how many were bought.
