@@ -8,6 +8,7 @@ import {
   itemAltStores,
   items,
   itemStoreLinks,
+  oneOffItems,
   sections,
   storeCategories,
   stores,
@@ -39,7 +40,8 @@ export async function getHomeSummary() {
     .select({
       total: sql<number>`count(*)::int`,
       stocked: sql<number>`count(*) filter (where ${keptInStock})::int`,
-      need: sql<number>`count(*) filter (where ${items.onHand} < ${items.parQty})::int`,
+      /** One-off items are always things to buy. */
+      need: sql<number>`(count(*) filter (where ${items.onHand} < ${items.parQty}) + (select count(*) from ${oneOffItems}))::int`,
       uncounted: sql<number>`count(*) filter (where ${items.onHand} is null and ${keptInStock})`.mapWith(Number),
     })
     .from(items);
@@ -148,18 +150,61 @@ export async function getStoresWithNeeds() {
     .from(items)
     .where(and(lt(items.onHand, items.parQty), isNull(items.storeId)));
 
+  const oneOffs = await db
+    .select({ storeId: oneOffItems.storeId, cartedStoreId: oneOffItems.cartedStoreId })
+    .from(oneOffItems);
+
   return {
-    unassigned,
+    /** Needed, and not tied to a store, so on every store's list. */
+    unassigned: unassigned + oneOffs.filter((item) => item.storeId === null).length,
     stores: storeRows.map((s) => {
       const u = usual.find((r) => r.storeId === s.id);
       return {
         ...s,
-        needCount: u?.need ?? 0,
-        cartedCount: u?.carted ?? 0,
+        needCount: (u?.need ?? 0) + oneOffs.filter((item) => item.storeId === s.id).length,
+        cartedCount: (u?.carted ?? 0) + oneOffs.filter((item) => item.cartedStoreId === s.id).length,
         alternateCount: alternates.find((r) => r.storeId === s.id)?.need ?? 0,
       };
     }),
   };
+}
+
+/** The stores and departments to choose between on the one-off item forms. */
+function getStoreAndCategoryOptions() {
+  return Promise.all([
+    db.select({ id: stores.id, name: stores.name }).from(stores).orderBy(asc(stores.sortOrder), asc(stores.name)),
+    db
+      .select({ id: categories.id, name: categories.name })
+      .from(categories)
+      .orderBy(asc(categories.sortOrder), asc(categories.name)),
+  ]);
+}
+
+export type OneOffItem = Awaited<ReturnType<typeof getOneOffItems>>["items"][number];
+
+/** Everything waiting to be bought once, whichever store it is for, in the order it was added. */
+export async function getOneOffItems() {
+  await connection();
+  const cartedStore = alias(stores, "carted_store");
+  const [[storeRows, categoryRows], rows] = await Promise.all([
+    getStoreAndCategoryOptions(),
+    db
+      .select({
+        id: oneOffItems.id,
+        name: oneOffItems.name,
+        storeId: oneOffItems.storeId,
+        storeName: stores.name,
+        categoryId: oneOffItems.categoryId,
+        categoryName: categories.name,
+        cartedStoreName: cartedStore.name,
+      })
+      .from(oneOffItems)
+      .leftJoin(stores, eq(stores.id, oneOffItems.storeId))
+      .leftJoin(categories, eq(categories.id, oneOffItems.categoryId))
+      .leftJoin(cartedStore, eq(cartedStore.id, oneOffItems.cartedStoreId))
+      .orderBy(asc(oneOffItems.id)),
+  ]);
+  return { items: rows, stores: storeRows, categories: categoryRows };
 }
 
 export type ShoppingItem = NonNullable<Awaited<ReturnType<typeof getShoppingList>>>["items"][number];
@@ -219,13 +264,63 @@ export async function getShoppingList(storeIdParam: string) {
     )
     .orderBy(aisleOrder, asc(categories.name), asc(items.name));
 
+  const oneOffRows = await db
+    .select({
+      id: oneOffItems.id,
+      name: oneOffItems.name,
+      categoryId: oneOffItems.categoryId,
+      categoryName: categories.name,
+      aisleOrder: aisleOrder.mapWith(Number),
+      usualStoreId: oneOffItems.storeId,
+      carted: sql<boolean>`${oneOffItems.cartedAt} is not null`,
+      cartedStoreId: oneOffItems.cartedStoreId,
+      cartedStoreName: cartedStore.name,
+    })
+    .from(oneOffItems)
+    .leftJoin(categories, eq(categories.id, oneOffItems.categoryId))
+    .leftJoin(
+      storeCategories,
+      and(eq(storeCategories.categoryId, oneOffItems.categoryId), eq(storeCategories.storeId, storeId)),
+    )
+    .leftJoin(cartedStore, eq(cartedStore.id, oneOffItems.cartedStoreId))
+    .where(or(eq(oneOffItems.storeId, storeId), isNull(oneOffItems.storeId)))
+    .orderBy(asc(oneOffItems.id));
+
+  const [storeOptions, categoryOptions] = await getStoreAndCategoryOptions();
+
+  const stockItems = rows.map((r) => ({
+    ...r,
+    kind: "stock" as "stock" | "oneOff",
+    needQty: r.needQty as number | null,
+    /** True when this store is only an alternate for the item. */
+    alternate: r.usualStoreId !== null && r.usualStoreId !== storeId,
+  }));
+  const oneOffs: typeof stockItems = oneOffRows.map((r) => ({
+    ...r,
+    kind: "oneOff",
+    brand: "",
+    size: "",
+    notes: "",
+    photoUrl: null,
+    /** The amount, if any, is part of what was typed. */
+    needQty: null,
+    usualStoreName: null,
+    productUrl: null,
+    alternate: false,
+  }));
+
   return {
     store: { id: store.id, name: store.name },
-    items: rows.map((r) => ({
-      ...r,
-      /** True when this store is only an alternate for the item. */
-      alternate: r.usualStoreId !== null && r.usualStoreId !== storeId,
-    })),
+    stores: storeOptions,
+    categories: categoryOptions,
+    // One walk through the store: each department holds its stock items, then its one-off items.
+    // Both lists are already in order and sorting keeps that order within a department.
+    items: [...stockItems, ...oneOffs].sort(
+      (a, b) =>
+        a.aisleOrder - b.aisleOrder ||
+        (a.categoryName ?? "").localeCompare(b.categoryName ?? "") ||
+        (a.categoryId ?? 0) - (b.categoryId ?? 0),
+    ),
   };
 }
 

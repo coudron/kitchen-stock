@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ListSkeleton } from "@/components/list-skeleton";
 import { PageHeader } from "@/components/page-header";
+import { AddOneOffButton } from "@/components/shop/one-off-items";
 import { ShoppingList } from "@/components/shop/shopping-list";
 import { getShoppingList } from "@/db/queries";
 
@@ -34,8 +35,10 @@ async function StoreList({ params }: Props) {
 
   return (
     <>
-      <PageHeader title={data.store.name} backHref="/shop" backLabel="All stores" />
-      <ShoppingList store={data.store} items={data.items} />
+      <PageHeader title={data.store.name} backHref="/shop" backLabel="All stores">
+        <AddOneOffButton stores={data.stores} storeId={data.store.id} />
+      </PageHeader>
+      <ShoppingList store={data.store} items={data.items} stores={data.stores} categories={data.categories} />
     </>
   );
 }
